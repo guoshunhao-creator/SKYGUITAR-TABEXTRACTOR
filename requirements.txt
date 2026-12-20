@@ -3,7 +3,7 @@ numpy>=1.24
 imagehash>=4.3.1
 pypdf>=4.0.0
 pypdfium2>=4.0  # PDF 清晰化工具：渲染页面
-yt-dlp>=2025.1.0
+yt-dlp[default]>=2026.11.23  # 2026.11.23 起修复 YouTube n challenge 求解；[default] 附带求解脚本 yt-dlp-ejs
 # 网页界面
 fastapi>=0.110
 uvicorn>=0.29

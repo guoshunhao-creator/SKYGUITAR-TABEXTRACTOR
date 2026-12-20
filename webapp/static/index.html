@@ -230,6 +230,7 @@
           <div class="step-body">
             <div class="sheet-tools">
               <span id="s3-info" class="muted"></span>
+              <button id="btn-auto" class="small ghost hidden" title="恢复系统按小节号自动去重的选择">恢复自动去重</button>
               <button id="btn-all" class="small ghost">全选</button>
               <button id="btn-none" class="small ghost">全不选</button>
             </div>
@@ -245,12 +246,18 @@
               <label class="wide">标题<input id="o-title"></label>
               <label class="check"><input id="o-clean" type="checkbox" checked>清除蓝/绿高亮，转为黑白</label>
               <label class="check"><input id="o-landscape" type="checkbox">A4 横向</label>
-              <label>上边距 mm<input id="o-mt" type="number" min="0" max="80" value="15"></label>
-              <label>下边距 mm<input id="o-mb" type="number" min="0" max="80" value="10"></label>
+              <label>上边距 mm<input id="o-mt" type="number" min="0" max="80" value="20"></label>
+              <label>下边距 mm<input id="o-mb" type="number" min="0" max="80" value="15"></label>
               <label>左右边距 mm<input id="o-m" type="number" min="0" max="50" value="12"></label>
               <label>行间距 mm<input id="o-gap" type="number" min="0" max="50" value="6"></label>
               <label>每页行数<input id="o-per" type="number" min="0" max="20" value="0" title="0 表示自动排满"></label>
               <label>DPI<input id="o-dpi" type="number" min="72" max="400" value="200"></label>
+            </div>
+            <div class="pdf-defaults">
+              <button id="btn-pdf-save-default" class="small ghost" title="把上面的排版参数（不含标题）保存为默认值，以后打开网页时自动使用">保存为默认</button>
+              <button id="btn-pdf-load-default" class="small ghost" title="把参数改回已保存的默认值">恢复默认</button>
+              <button id="btn-pdf-factory" class="small ghost" title="清除保存的默认值，回到出厂设置（上 20、下 15、左右 12、行距 6 mm）">恢复出厂设置</button>
+              <span id="pdf-default-msg" class="muted"></span>
             </div>
             <button id="btn-pdf">生成 PDF</button>
             <span id="pdf-links" class="hidden">

@@ -64,6 +64,26 @@ function excludedKey(id) {
   return `gte-excluded-${id}`;
 }
 
+// 排除状态与一次提取结果绑定：重新提取或去重算法更新后，回到自动去重的建议
+function excludedSig(d) {
+  const auto = d.sheet_auto;
+  return `${d.extract ? d.extract.at : 0}|${auto ? auto.version : 0}|${d.sheets.length}`;
+}
+function autoExcluded(d) {
+  return new Set(Object.keys((d.sheet_auto && d.sheet_auto.excluded) || {}).filter((n) => d.sheets.includes(n)));
+}
+function loadExcluded(d) {
+  const sig = excludedSig(d);
+  if (state.excludedSig === sig) return;
+  state.excludedSig = sig;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(excludedKey(d.id)) || "null"); } catch (_) { /* 忽略损坏的记录 */ }
+  state.excluded = saved && saved.sig === sig ? new Set(saved.excluded) : autoExcluded(d);
+}
+function saveExcluded() {
+  localStorage.setItem(excludedKey(state.current), JSON.stringify({ sig: state.excludedSig, excluded: [...state.excluded] }));
+}
+
 function renderJob(box, job) {
   if (!job) {
     box.classList.add("hidden");
@@ -200,11 +220,8 @@ async function selectVideo(id) {
   $("#score-view").classList.add("hidden");
   $("#sv-frame").removeAttribute("src");
   state.lastJobState = null;
-  try {
-    state.excluded = new Set(JSON.parse(localStorage.getItem(excludedKey(id)) || "[]"));
-  } catch (_) {
-    state.excluded = new Set();
-  }
+  state.excluded = new Set();
+  state.excludedSig = null; // 详情加载后由 loadExcluded 按提取结果恢复
   $("#empty").classList.add("hidden");
   $("#detail").classList.remove("hidden");
   $("#pdf-frame").classList.add("hidden");
@@ -291,21 +308,44 @@ function renderDetail() {
   $("#btn-extract").disabled = running || !downloaded;
 
   // 3 检查
+  loadExcluded(d);
   const sheetsBox = $("#sheets");
+  const auto = d.sheet_auto || { excluded: {}, dup_of: {} };
+  const autoSet = autoExcluded(d);
+  const sameAsAuto = autoSet.size === state.excluded.size && [...autoSet].every((n) => state.excluded.has(n));
   const keep = d.sheets.filter((n) => !state.excluded.has(n));
   setStep("#step-sheets", {
     done: d.sheets.length > 0,
     enabled: d.sheets.length > 0,
     badge: d.sheets.length ? `保留 ${keep.length} / ${d.sheets.length}` : "",
   });
-  $("#s3-info").textContent = d.sheets.length ? "点击某一行可排除/恢复（如重复行、片尾画面）。" : "提取后在这里检查每一行谱面。";
-  const sig = d.sheets.join(",") + (ex ? ex.at : "");
+  let info = "提取后在这里检查每一行谱面。";
+  if (d.sheets.length) {
+    const nDup = Object.keys(auto.dup_of || {}).filter((n) => autoSet.has(n)).length;
+    const nBlur = autoSet.size - nDup;
+    const how = d.sheet_auto
+      ? (auto.numbered ? "已按左上角小节号自动去重" : "谱面上没有找到小节号，只自动排除了模糊画面")
+      : "没有自动去重";
+    const parts = [];
+    if (nDup) parts.push(`重复 ${nDup} 张`);
+    if (nBlur) parts.push(`模糊 ${nBlur} 张`);
+    info = `${how}${parts.length ? `（排除${parts.join("、")}）` : ""}${sameAsAuto ? "" : "，你已手动调整"}。点击某一行可排除/恢复。`;
+  }
+  $("#s3-info").textContent = info;
+  $("#btn-auto").classList.toggle("hidden", !d.sheet_auto || sameAsAuto);
+  const sig = d.sheets.join(",") + (ex ? ex.at : "") + "|" + excludedSig(d);
   if (sheetsBox.dataset.sig !== sig) {
     sheetsBox.dataset.sig = sig;
     sheetsBox.innerHTML = "";
     const bust = ex ? Math.round(ex.at) : 0;
+    const rowNo = new Map(d.sheets.map((n, i) => [n, i + 1]));
     d.sheets.forEach((name, i) => {
-      const card = el("div", { class: "sheet", "data-name": name, onclick: () => toggleSheet(name) }, [
+      const why = auto.excluded && auto.excluded[name];
+      const of = auto.dup_of && auto.dup_of[name];
+      const reason = !why ? "已排除（点击恢复）"
+        : of ? `自动排除：与第 ${rowNo.get(of)} 行重复（${why}）—— 点击恢复`
+          : `自动排除：${why} —— 点击恢复`;
+      const card = el("div", { class: "sheet", "data-name": name, "data-reason": reason, onclick: () => toggleSheet(name) }, [
         el("img", { src: `/api/videos/${d.id}/sheets/${name}?v=${bust}`, loading: "lazy", alt: name }),
         el("span", { class: "idx", text: `第 ${i + 1} 行` }),
       ]);
@@ -463,7 +503,7 @@ $("#p-end").addEventListener("input", updateWaveMarks);
 function toggleSheet(name) {
   if (state.excluded.has(name)) state.excluded.delete(name);
   else state.excluded.add(name);
-  localStorage.setItem(excludedKey(state.current), JSON.stringify([...state.excluded]));
+  saveExcluded();
   renderDetail();
 }
 
@@ -489,6 +529,63 @@ function numberOf(sel) {
   return Number($(sel).value);
 }
 
+// ------------------------------------------------------------ PDF 排版默认值
+function pdfOptions() {
+  return {
+    clean_highlight: $("#o-clean").checked,
+    landscape: $("#o-landscape").checked,
+    margin_top_mm: numberOf("#o-mt"),
+    margin_bottom_mm: numberOf("#o-mb"),
+    margin_mm: numberOf("#o-m"),
+    gap_mm: numberOf("#o-gap"),
+    per_page: numberOf("#o-per"),
+    dpi: numberOf("#o-dpi"),
+  };
+}
+function fillPdfOptions(o) {
+  $("#o-clean").checked = !!o.clean_highlight;
+  $("#o-landscape").checked = !!o.landscape;
+  $("#o-mt").value = o.margin_top_mm;
+  $("#o-mb").value = o.margin_bottom_mm;
+  $("#o-m").value = o.margin_mm;
+  $("#o-gap").value = o.gap_mm;
+  $("#o-per").value = o.per_page;
+  $("#o-dpi").value = o.dpi;
+}
+function pdfDefaultMsg(text) {
+  $("#pdf-default-msg").textContent = text;
+  clearTimeout(pdfDefaultMsg.timer);
+  pdfDefaultMsg.timer = setTimeout(() => { $("#pdf-default-msg").textContent = ""; }, 3000);
+}
+async function loadPdfDefaults(msg) {
+  try {
+    const r = await api("/api/pdf-defaults");
+    fillPdfOptions(r.defaults);
+    if (msg) pdfDefaultMsg(msg);
+  } catch (err) { pdfDefaultMsg(`读取默认值失败：${err.message}`); }
+}
+$("#btn-pdf-save-default").addEventListener("click", async () => {
+  // 超出范围的数字（如上边距 999）先在输入框上提示，不提交
+  for (const id of ["#o-mt", "#o-mb", "#o-m", "#o-gap", "#o-per", "#o-dpi"]) {
+    if ($(id).value === "" || !$(id).reportValidity()) return;
+  }
+  try {
+    const r = await api("/api/pdf-defaults", { method: "PUT", body: pdfOptions() });
+    fillPdfOptions(r.defaults);
+    pdfDefaultMsg("已保存为默认");
+  } catch (err) { pdfDefaultMsg(`保存失败：${err.message}`); }
+});
+$("#btn-pdf-load-default").addEventListener("click", () => loadPdfDefaults("已恢复为保存的默认值"));
+$("#btn-pdf-factory").addEventListener("click", async () => {
+  if (!confirm("清除保存的默认值，回到出厂设置？")) return;
+  try {
+    const r = await api("/api/pdf-defaults", { method: "DELETE" });
+    fillPdfOptions(r.defaults);
+    pdfDefaultMsg("已恢复出厂设置");
+  } catch (err) { pdfDefaultMsg(`操作失败：${err.message}`); }
+});
+loadPdfDefaults();
+
 // ------------------------------------------------------------ 事件
 
 $("#btn-download").addEventListener("click", () =>
@@ -503,8 +600,7 @@ $("#btn-delete-video").addEventListener("click", async () => {
 });
 
 $("#btn-extract").addEventListener("click", () => {
-  state.excluded = new Set();
-  localStorage.removeItem(excludedKey(state.current));
+  localStorage.removeItem(excludedKey(state.current)); // 新的提取结果会用自动去重的建议
   $("#pdf-frame").classList.add("hidden");
   runAction(() => api(`/api/videos/${state.current}/extract`, {
     method: "POST",
@@ -518,14 +614,19 @@ $("#btn-extract").addEventListener("click", () => {
   }));
 });
 
+$("#btn-auto").addEventListener("click", () => {
+  state.excluded = autoExcluded(state.detail);
+  saveExcluded();
+  renderDetail();
+});
 $("#btn-all").addEventListener("click", () => {
   state.excluded = new Set();
-  localStorage.removeItem(excludedKey(state.current));
+  saveExcluded();
   renderDetail();
 });
 $("#btn-none").addEventListener("click", () => {
   state.excluded = new Set(state.detail.sheets);
-  localStorage.setItem(excludedKey(state.current), JSON.stringify([...state.excluded]));
+  saveExcluded();
   renderDetail();
 });
 
@@ -536,14 +637,7 @@ $("#btn-pdf").addEventListener("click", () => {
     body: {
       sheets: d.sheets.filter((n) => !state.excluded.has(n)),
       title: $("#o-title").value.trim() || null,
-      clean_highlight: $("#o-clean").checked,
-      landscape: $("#o-landscape").checked,
-      margin_top_mm: numberOf("#o-mt"),
-      margin_bottom_mm: numberOf("#o-mb"),
-      margin_mm: numberOf("#o-m"),
-      gap_mm: numberOf("#o-gap"),
-      per_page: numberOf("#o-per"),
-      dpi: numberOf("#o-dpi"),
+      ...pdfOptions(),
     },
   }));
 });

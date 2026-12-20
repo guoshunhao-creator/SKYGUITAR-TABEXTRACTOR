@@ -36,6 +36,7 @@ if str(ROOT) not in sys.path:
 import dedup_tabs  # noqa: E402
 import panel_detect  # noqa: E402
 import pdf_enhance  # noqa: E402
+import sheet_dedup  # noqa: E402
 import tab_snap  # noqa: E402
 
 # 数据目录，可用环境变量 GTE_LIBRARY 改到其他位置
@@ -78,6 +79,18 @@ DEFAULT_USER_SETTINGS = {
     "score_dir": None,
     "port": DEFAULT_PORT,
     "cookies_browser": "",
+    "pdf_defaults": None,  # 用户“保存为默认”的 PDF 排版参数；None 表示用 PDF_FACTORY_DEFAULTS
+}
+# 生成 PDF 的出厂默认参数（单位 mm）
+PDF_FACTORY_DEFAULTS = {
+    "clean_highlight": True,
+    "landscape": False,
+    "margin_top_mm": 20.0,
+    "margin_bottom_mm": 15.0,
+    "margin_mm": 12.0,
+    "gap_mm": 6.0,
+    "per_page": 0,
+    "dpi": 200.0,
 }
 
 app = FastAPI(title="GuitarTabExtract")
@@ -255,6 +268,28 @@ def _js_runtimes() -> dict[str, dict]:
         if exe:
             rt[name] = {"path": exe}
     return rt
+
+
+class _YdlLog:
+    """把 yt-dlp 的警告写进任务日志（403 等问题的原因常在警告里，如缺少 JS 运行环境、需要 PO Token）。"""
+
+    def __init__(self, log) -> None:
+        self.log = log
+        self.seen: set[str] = set()
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    info = debug
+
+    def warning(self, msg: str) -> None:
+        if "Python version" in msg or msg in self.seen:
+            return
+        self.seen.add(msg)
+        self.log(f"yt-dlp 警告：{msg}")
+
+    def error(self, msg: str) -> None:
+        pass  # 错误会作为异常抛出，由任务统一记录
 
 
 def _ydl_opts(**extra: Any) -> dict:
@@ -483,6 +518,28 @@ def list_library() -> list[dict]:
     return out
 
 
+def _sheet_auto(video_id: str, sheets: list[str], log=None) -> dict | None:
+    """按小节号等自动去重的建议（缓存在 meta.json；谱面或算法版本变了才重新分析）。"""
+    if not sheets:
+        return None
+    meta = _load_meta(video_id)
+    cached = meta.get("sheet_auto")
+    if cached and cached.get("version") == sheet_dedup.VERSION and cached.get("sheets") == sheets:
+        return cached
+    folder = _video_dir(video_id) / "sheets"
+    try:
+        result = sheet_dedup.analyze([folder / n for n in sheets])
+    except Exception as exc:  # 分析失败不影响使用：用户仍可手动挑选
+        if log:
+            log(f"自动去重失败（可在下方手动挑选）：{exc}")
+        return None
+    result["sheets"] = sheets
+    meta = _load_meta(video_id)
+    meta["sheet_auto"] = result
+    _save_meta(video_id, meta)
+    return result
+
+
 @app.get("/api/videos/{video_id}")
 def get_video(video_id: str) -> dict:
     vdir = _video_dir(video_id)
@@ -502,6 +559,7 @@ def get_video(video_id: str) -> dict:
         "has_audio": _has_audio(video_file) if video_file else False,
         "video_size": video_file.stat().st_size if video_file else None,
         "sheets": sheets,
+        "sheet_auto": _sheet_auto(video_id, sheets),
         "pdf": (vdir / "output.pdf").exists(),
         "score": _find_score(video_id),
         "linked_score": _linked_score_of(video_id),
@@ -553,7 +611,15 @@ def _do_download(video_id: str, log, progress) -> None:
         outtmpl=str(video_dir / (tmp_prefix + ".%(ext)s")),
         noplaylist=True,
         progress_hooks=[hook],
+        logger=_YdlLog(log),
     )
+    ffmpeg = _find_exe("ffmpeg")
+    if ffmpeg:
+        opts["ffmpeg_location"] = ffmpeg  # 合并画面和声音需要；从 Finder 启动时 PATH 里可能没有
+    else:
+        log("警告：没有找到 ffmpeg，画面和声音无法合并成一个 mp4（brew install ffmpeg）")
+    rts = ", ".join(f"{k}（{v['path']}）" for k, v in opts.get("js_runtimes", {}).items())
+    log(f"JavaScript 运行环境：{rts or '未找到 deno / node，YouTube 可能拒绝下载'}")
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
     meta = _load_meta(video_id)
@@ -832,6 +898,15 @@ def _do_extract(video_id: str, body: dict, log, progress) -> None:
     meta = _load_meta(video_id)
     meta["extract"] = {**info, "params": body, "at": time.time()}
     _save_meta(video_id, meta)
+    log("按左上角小节号自动去重……")
+    names = sorted(p.name for p in sheets.glob("sheet_*.png"))
+    auto = _sheet_auto(video_id, names, log=log)
+    if auto:
+        dup = len(auto["dup_of"])
+        blur = len(auto["excluded"]) - dup
+        how = "按小节号" if auto["numbered"] else "谱面上没有找到小节号，只检查了模糊画面"
+        log(f"自动去重完成（{how}）：建议保留 {len(names) - len(auto['excluded'])} 行，"
+            f"排除重复 {dup} 张、模糊 {blur} 张；可在下方手动调整。")
 
 
 @app.post("/api/videos/{video_id}/extract")
@@ -856,17 +931,54 @@ def get_sheet(video_id: str, name: str) -> FileResponse:
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
-class PdfBody(BaseModel):
+class PdfOptions(BaseModel):
+    clean_highlight: bool = PDF_FACTORY_DEFAULTS["clean_highlight"]
+    landscape: bool = PDF_FACTORY_DEFAULTS["landscape"]
+    margin_mm: float = Field(PDF_FACTORY_DEFAULTS["margin_mm"], ge=0, le=50)
+    margin_top_mm: float = Field(PDF_FACTORY_DEFAULTS["margin_top_mm"], ge=0, le=80)
+    margin_bottom_mm: float = Field(PDF_FACTORY_DEFAULTS["margin_bottom_mm"], ge=0, le=80)
+    gap_mm: float = Field(PDF_FACTORY_DEFAULTS["gap_mm"], ge=0, le=50)
+    per_page: int = Field(PDF_FACTORY_DEFAULTS["per_page"], ge=0, le=20)
+    dpi: float = Field(PDF_FACTORY_DEFAULTS["dpi"], ge=72, le=400)
+
+
+class PdfBody(PdfOptions):
     sheets: list[str]
     title: str | None = None
-    clean_highlight: bool = True
-    landscape: bool = False
-    margin_mm: float = Field(12.0, ge=0, le=50)
-    margin_top_mm: float = Field(15.0, ge=0, le=80)
-    margin_bottom_mm: float = Field(10.0, ge=0, le=80)
-    gap_mm: float = Field(6.0, ge=0, le=50)
-    per_page: int = Field(0, ge=0, le=20)
-    dpi: float = Field(200.0, ge=72, le=400)
+
+
+def _pdf_defaults() -> dict:
+    saved = _user_settings().get("pdf_defaults")
+    if isinstance(saved, dict):
+        try:
+            return PdfOptions(**{**PDF_FACTORY_DEFAULTS, **saved}).model_dump()
+        except ValueError:
+            pass  # 记录损坏时退回出厂值
+    return dict(PDF_FACTORY_DEFAULTS)
+
+
+@app.get("/api/pdf-defaults")
+def get_pdf_defaults() -> dict:
+    return {"defaults": _pdf_defaults(), "factory": PDF_FACTORY_DEFAULTS,
+            "saved": isinstance(_user_settings().get("pdf_defaults"), dict)}
+
+
+@app.put("/api/pdf-defaults")
+def put_pdf_defaults(body: PdfOptions) -> dict:
+    """“保存为默认”：之后打开网页时 PDF 参数用这组值。"""
+    new = _user_settings()
+    new["pdf_defaults"] = body.model_dump()
+    _write_json(_settings_file(), new)
+    return get_pdf_defaults()
+
+
+@app.delete("/api/pdf-defaults")
+def delete_pdf_defaults() -> dict:
+    """恢复出厂默认值。"""
+    new = _user_settings()
+    new["pdf_defaults"] = None
+    _write_json(_settings_file(), new)
+    return get_pdf_defaults()
 
 
 def _do_pdf(video_id: str, body: dict, log, progress) -> None:

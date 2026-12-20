@@ -21,13 +21,13 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
 fi
 
 PY=${PYTHON:-python3}
-if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-  echo "[错误] 需要 Python 3.10+，当前：$("$PY" --version 2>&1)。可执行 brew install python@3.12，" >&2
+if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+  echo "[错误] 需要 Python 3.11+，当前：$("$PY" --version 2>&1)。可执行 brew install python@3.12，" >&2
   echo "       再用 PYTHON=python3.12 ./setup.sh 指定。" >&2
   exit 1
 fi
 
-if [ -x .venv/bin/python ] && ! .venv/bin/python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+if [ -x .venv/bin/python ] && ! .venv/bin/python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
   echo "==> 现有 .venv 的 Python 版本太旧，重新创建"
   rm -rf .venv
 fi

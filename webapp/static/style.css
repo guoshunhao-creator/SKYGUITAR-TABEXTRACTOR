@@ -117,8 +117,8 @@ button.ghost, .btn.ghost { background: #fff; color: var(--accent); }
 .sheet.off img { opacity: .25; }
 .sheet.off .idx { background: #999; }
 .sheet.off::after {
-  content: "已排除（点击恢复）"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  color: #b3261e; font-weight: 600;
+  content: attr(data-reason); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: #b3261e; font-weight: 600; padding: 0 12px; text-align: center;
 }
 
 .pdf-frame { width: 100%; height: 80vh; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
@@ -243,3 +243,4 @@ button.ghost, .btn.ghost { background: #fff; color: var(--accent); }
 }
 .side-toggle:hover { background: var(--accent-soft); color: var(--accent); }
 .side-collapsed .sidebar { display: none; }
+.pdf-defaults { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }

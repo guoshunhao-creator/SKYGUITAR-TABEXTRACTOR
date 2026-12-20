@@ -95,10 +95,13 @@ Then open http://127.0.0.1:8765 in your browser.
 - **Advanced (高级参数)**: frames per second, dedup threshold, manual crop in ffmpeg crop format. Use these only if detection fails or the video does not use the SKY GUITAR layout.
 
 **③ Review (检查谱面)**
-- Every extracted row is listed. Click a row to exclude or restore it, or use **Select all (全选)** / **Select none (全不选)**.
+- After extraction the rows are first **de-duplicated automatically by the bar number at the top-left of each row**: rows with the same bar number are the same row (including rows the video scrolls back to on a repeat), and only the cleanest one of each group is kept (copies covered by red circles or download banners go first). The first row usually has no bar number, so the leading rows without one form a group. Blurry outro or transition frames are excluded as well. When the score has no bar numbers, only the blur check runs.
+- Auto-excluded rows are not deleted; they are just unticked, with the reason shown (e.g. “duplicate of row 1 (same bar number)”). Click a row to exclude or restore it, or use **Restore auto dedup (恢复自动去重)** / **Select all (全选)** / **Select none (全不选)**.
 
 **④ Generate PDF (生成可打印 PDF)**
-- Options: title, top / bottom / side margins, row gap, rows per page, DPI, **clean blue/green highlights to black-and-white**, **A4 landscape**.
+- Options: title, top / bottom / side margins, row gap, rows per page, DPI, **clean blue/green highlights to black-and-white**, **A4 landscape**. Factory defaults: top 20, bottom 15, sides 12, row gap 6 mm.
+- Click **Save as default (保存为默认)** to use the current options (except the title) every time the page opens; they are stored in `library/settings.json`. **Restore default (恢复默认)** goes back to the saved values, **Factory settings (恢复出厂设置)** clears them.
+- Layout: each row is scaled proportionally to the page width minus the side margins, so all rows are the same width. With rows per page = 0 the rows fill each page by height; if a fixed number of rows doesn’t fit, the whole page is scaled down proportionally.
 - Click **Generate PDF (生成 PDF)**, then preview it in the page, or open it in a new window to print or download.
 - Click **Save to My Scores (保存到我的曲谱)** to keep the PDF. Saving the same video again replaces the old version.
 
@@ -186,7 +189,7 @@ All of these are listed in `.gitignore`, so they never go into the repository.
 `install.sh` does the following, in order:
 
 1. Checks for / installs the Xcode Command Line Tools (for `git`) and [Homebrew](https://brew.sh). The first Homebrew install asks for your login password.
-2. Installs **Python 3.10+** and **ffmpeg** with Homebrew. The Python that ships with macOS is too old.
+2. Installs **Python 3.11+** and **ffmpeg** with Homebrew. The Python that ships with macOS is too old.
 3. Clones the project into `~/GuitarTabExtract`, or updates it if it is already there.
 4. Creates a `.venv` virtual environment and installs `requirements.txt`.
 
@@ -228,7 +231,7 @@ The `GTE_LIBRARY=/path` environment variable moves the `library/` data folder.
 
 ### Requirements
 
-- **Python 3.10+**
+- **Python 3.11+**
 - **ffmpeg**: needed for frame extraction and waveforms.
 - **tesseract**: optional, only needed for the command-line `--check-measures`; install with `brew install tesseract`.
 
@@ -329,6 +332,7 @@ The web UI downloads videos for you. If you want a local copy first, so you can 
 
 - **Panel detection** (`panel_detect.py`): looks for groups of evenly spaced horizontal staff lines (5-line staves / 6-line TAB) in sampled frames, then grows each group out to the whole light-coloured panel. Taking the median over many frames gives a stable crop and the time range where the panel appears. The crop follows the panel edge, so tempo and position marks at the top are not cut off, and the red fingering-chart overlay at the start is detected and dropped.
 - **Dedup** (`tab_snap.py`): each frame is binarized before computing a perceptual hash (pHash), so the semi-transparent playback cursor doesn’t matter. Frames are split into segments by comparing each one with the previous frame; only frames that stay stable are kept, one per score row.
+- **Bar-number dedup** (`sheet_dedup.py`): finds the top staff line and the left end of the system, picks out the digits (the bar number) above and to the left of them, normalizes the digit shapes and compares them. No OCR is needed and the number is never read. Rows with the same bar number form a group; the copy with the least coloured clutter is kept, chosen only from the first consecutive appearance of that row so the PDF order stays right. Frames much less sharp than the others count as blurry. Run `.venv/bin/python sheet_dedup.py <sheets folder>` to see the analysis on its own (files are not changed).
 - **Clean and layout** (`dedup_tabs.py`): blue/green highlight bars go back to a white background and highlighted notes back to black; the rows are then laid out on A4 pages with a title.
 - **PDF enhancement** (`pdf_enhance.py`):
   1. Takes each page’s original image.
@@ -350,7 +354,7 @@ The video doesn’t use the usual light-panel layout. Enter a manual crop under 
 **Extracted rows are duplicated or missing**
 - Duplicates: raise the dedup threshold a little (e.g. 8).
 - Missing rows: lower the dedup threshold (e.g. 4), or set frames per second to 3–4.
-- Extra rows can simply be excluded in the Review step.
+- Extra rows can simply be excluded in the Review step; if auto dedup got one wrong, one click restores it.
 
 **Thin lines break / small digits are hard to read after enhancement**
 Move “Stroke weight” to the right (e.g. +10), or use 400 DPI.
@@ -378,6 +382,7 @@ GuitarTabExtract/
 ├── panel_detect.py      # Automatic panel detection (position, time range, fingering overlay)
 ├── dedup_tabs.py        # Second-pass dedup, highlight cleanup, OCR check, title & A4 layout
 ├── pdf_enhance.py       # Screenshot score PDF enhancement
+├── sheet_dedup.py       # Automatic row dedup by the top-left bar number
 ├── install.sh           # One-click installer (macOS only)
 ├── setup.sh             # Set up .venv and dependencies in a cloned project (macOS only)
 ├── start.sh / stop.sh   # Start (foreground / -b background) and stop (macOS only)

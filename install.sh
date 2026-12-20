@@ -6,7 +6,7 @@
 #
 # 会做的事：
 #   1. 检查/安装 Xcode 命令行工具（提供 git）和 Homebrew
-#   2. 用 Homebrew 安装 Python 3（3.10 以上）和 ffmpeg
+#   2. 用 Homebrew 安装 Python 3（3.11 以上）和 ffmpeg
 #   3. 把项目下载（git clone）到 ~/GuitarTabExtract；已存在则更新到最新版本（git pull）
 #   4. 创建 .venv 虚拟环境并安装 Python 依赖
 #
@@ -52,11 +52,11 @@ if ! load_brew; then
   load_brew || die "Homebrew 安装后仍找不到 brew 命令，请关闭终端重新打开后再执行本命令。"
 fi
 
-# ---------------------------------------------------------------- 3. Python 3.10+ 与 ffmpeg
+# ---------------------------------------------------------------- 3. Python 3.11+ 与 ffmpeg
 find_python() {
-  for c in python3.13 python3.12 python3.11 python3.10 python3; do
+  for c in python3.13 python3.12 python3.11 python3; do
     if command -v "$c" >/dev/null 2>&1 &&
-       "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+       "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
       command -v "$c"
       return 0
     fi
@@ -67,7 +67,7 @@ find_python() {
 if ! PY="$(find_python)"; then
   say "安装 Python 3.12（macOS 自带的 Python 版本太旧）"
   brew install python@3.12
-  PY="$(find_python)" || die "安装 Python 后仍找不到 3.10 以上版本。"
+  PY="$(find_python)" || die "安装 Python 后仍找不到 3.11 以上版本。"
 fi
 echo "使用 Python：${PY}（$("$PY" --version 2>&1)）"
 
