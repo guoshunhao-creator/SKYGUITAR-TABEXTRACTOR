@@ -7,6 +7,7 @@ A small guitar-score tool that runs on your own machine and is used from the bro
 - **Video → Score**: finds the score panel in videos from the YouTube **SKY GUITAR** channel (or any video with a scrolling score), captures every row of TAB + standard notation, removes duplicates and the highlight cursor, and lays the rows out as a print-ready **A4 PDF**.
 - **PDF Enhance**: makes blurry score PDFs stitched together from screenshots readable. It removes blue boxes, colour highlights and grey backgrounds, upscales to 300 DPI and produces clean black-and-white pages. You can process just a few pages.
 - **My Videos / My Scores**: everything you downloaded or saved is listed, survives restarts, and can be viewed, printed or deleted at any time.
+- **Video + Score**: link a score to a video, then watch the performance while reading the score. You can slow the video down to practise along.
 
 > ⚠️ The install and start scripts **currently support macOS only** (Apple Silicon / Intel). On other systems, see [Manual setup](#manual-setup-other-systems-untested).
 >
@@ -22,6 +23,7 @@ A small guitar-score tool that runs on your own machine and is used from the bro
   - [Video → Score](#video--score)
   - [PDF Enhance](#pdf-enhance)
   - [My Videos and My Scores](#my-videos-and-my-scores)
+  - [Video + Score: watch while you read](#video--score-watch-while-you-read)
   - [Settings](#settings)
   - [Where data is stored](#where-data-is-stored)
 - [Installation & Startup Details](#-installation--startup-details)
@@ -52,7 +54,7 @@ cd ~/GuitarTabExtract
 ./stop.sh         # stop
 ```
 
-Your browser opens http://127.0.0.1:8765 automatically.
+Then open http://127.0.0.1:8765 in your browser.
 
 **3. Upgrade**: run the install command from step 1 again. Your videos, scores and settings are kept.
 
@@ -68,7 +70,8 @@ Your browser opens http://127.0.0.1:8765 automatically.
 | --- | --- |
 | Top: **Video → Score (视频提取曲谱) / PDF Enhance (PDF 清晰化)** | Switch between the two tools |
 | Top right: **⚙ gear** | Settings (resolution, folders, port, cookies) |
-| Left: three tabs | **Channel (频道曲目)**, **My Videos (我的视频)**, **My Scores (我的曲谱)**. Each tab keeps its own search text and scroll position |
+| Left: four tabs | **Channel (频道曲目)**, **My Videos (我的视频)**, **My Scores (我的曲谱)**, **Video + Score (视频+曲谱)**. Each tab keeps its own search text and scroll position |
+| The thin **‹ / ›** strip at the list’s right edge | Collapse / expand the left list to give videos and scores more room; the choice is remembered |
 | Right: workspace | After choosing a video, follow steps 1 → 4 |
 
 ### Video → Score
@@ -130,6 +133,22 @@ Use this for PDFs stitched together from video screenshots: blurry text, blue bo
   - Scores made from a video have an **Open video (打开对应视频)** button.
   - Scores made with PDF Enhance have a **Back to PDF Enhance (回到清晰化工具)** button.
 
+### Video + Score: watch while you read
+
+**Linking**: a score and a video are linked one-to-one.
+- Open a score in **My Scores** and click **🔗 Link video (连接视频…)** to choose one of your downloaded videos.
+- Or open a video in **My Videos** and click **🔗 Link score (连接曲谱…)** to choose one of your saved scores.
+- A score generated and saved from a video is **linked to that video automatically**.
+- A link can be **changed (更换)** or **removed (解除连接)**. If the video (or score) you pick is already linked to something else, you are asked first; that old link is then removed.
+- Removing a link never deletes the score or the video.
+
+**Watching**:
+- Open the **Video + Score (视频+曲谱)** tab on the left. It lists every linked pair; click one to open it, with the video on the left and the PDF on the right.
+- Or click **▶ Watch with score (边看视频边看谱)** in the link bar of a score or video page.
+- **Playback speed (播放速度)**: 0.5× / 0.75× / 1× / 1.25×, for slow practice.
+- **Stacked / side by side (上下排列 / 左右排列)** switches the layout and remembers your choice; narrow windows stack automatically.
+- If the video file has been deleted, a **Download (去下载)** button appears; once it is downloaded again you can watch.
+
 ### Settings
 
 Open with the gear icon at the top right. Settings are stored in `library/settings.json`.
@@ -153,6 +172,7 @@ All of these are listed in `.gitignore`, so they never go into the repository.
 | `library/channel.json` | Channel video list |
 | `library/downloads.json`, `library/scores.json` | Download list, score list |
 | `library/settings.json` | Settings |
+| `library/links.json` | Score–video links (only those you set by hand; video scores are linked automatically) |
 | `library/videos/<video id>/` | Extracted rows, generated PDF and waveform for each video |
 | `library/enhance/<job id>/` | PDF Enhance working files: a copy of the uploaded file, extracted pages, result |
 | `library/server.log`, `library/server.pid` | Log and process ID when running in the background |
@@ -188,7 +208,7 @@ Run `./setup.sh` in the project folder. It checks for / installs ffmpeg, creates
 | --- | --- |
 | `./start.sh` | Foreground: logs in the terminal, Ctrl+C to stop. Same as double-clicking `start.command` |
 | `./start.sh -b` | Background: keeps running after the terminal closes; logs go to `library/server.log` |
-| `./start.sh --no-open` | Don’t open the browser (can be combined with `-b`) |
+| `./start.sh --open` | Also open the browser (off by default; can be combined with `-b`) |
 | `./start.sh -b --port 9000` | Other options are passed to the server (see below) |
 | `./stop.sh` | Stops the server, whether it runs in the foreground or the background |
 
@@ -202,7 +222,7 @@ Server options (you can also start it directly with `.venv/bin/python -m webapp.
 | `--host 0.0.0.0` | Allow other devices on your network (default: this machine only) |
 | `--cookies-from-browser chrome` | Use the browser’s login for downloads (wins over Settings) |
 | `--video-dir /path` | Default video folder (or the `GTE_VIDEO_DIR` environment variable) |
-| `--open` | Open the browser after starting (`start.sh` adds it by default) |
+| `--open` | Open the browser after starting |
 
 The `GTE_LIBRARY=/path` environment variable moves the `library/` data folder.
 

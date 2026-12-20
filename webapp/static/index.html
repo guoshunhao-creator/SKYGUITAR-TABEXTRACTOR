@@ -68,6 +68,7 @@
           <button class="tab active" data-tab="channel">频道曲目</button>
           <button class="tab" data-tab="videos">我的视频</button>
           <button class="tab" data-tab="scores">我的曲谱</button>
+          <button class="tab" data-tab="pairs">视频+曲谱</button>
         </div>
         <input id="search" type="search" placeholder="搜索频道曲目，如 canon、chopin……" autocomplete="off">
         <div class="side-tools">
@@ -85,6 +86,9 @@
       </div>
       <ul id="video-list" class="video-list"></ul>
     </aside>
+
+    <!-- 收起 / 展开左侧列表 -->
+    <button id="side-toggle" class="side-toggle" title="收起左侧列表" aria-label="收起左侧列表">‹</button>
 
     <!-- 右侧：工作区 -->
     <section id="workspace" class="workspace">
@@ -121,7 +125,40 @@
           <button id="sv-video" class="ghost">打开对应视频</button>
           <button id="sv-delete" class="ghost">删除曲谱</button>
         </div>
+        <div class="link-row" id="sv-link"></div>
         <iframe id="sv-frame" class="pdf-frame" title="曲谱"></iframe>
+      </div>
+
+      <!-- 视频+曲谱：一边看视频一边看谱 -->
+      <div id="pair-view" class="hidden">
+        <div class="pair-head">
+          <div class="pair-title">
+            <h2 id="pv-title"></h2>
+            <p class="muted" id="pv-sub"></p>
+          </div>
+          <div class="pair-tools">
+            <label>播放速度
+              <select id="pv-rate">
+                <option value="0.5">0.5×</option><option value="0.75">0.75×</option>
+                <option value="1" selected>1×</option><option value="1.25">1.25×</option>
+              </select>
+            </label>
+            <button id="pv-layout" class="small ghost">上下排列</button>
+            <button id="pv-open-score" class="small ghost">打开曲谱</button>
+            <button id="pv-open-video" class="small ghost">打开视频</button>
+            <button id="pv-unlink" class="small ghost">解除连接</button>
+          </div>
+        </div>
+        <div class="pair-body" id="pv-body">
+          <div class="pv-video">
+            <video id="pv-player" controls preload="metadata"></video>
+            <div id="pv-novideo" class="pv-novideo hidden">
+              <p>视频文件还没有下载（或已被删除）。</p>
+              <button id="pv-goto-download" class="small">去下载</button>
+            </div>
+          </div>
+          <iframe id="pv-frame" class="pv-pdf" title="曲谱"></iframe>
+        </div>
       </div>
 
       <div id="detail" class="hidden">
@@ -130,6 +167,7 @@
           <div>
             <h2 id="d-title"></h2>
             <p class="muted"><span id="d-duration"></span> · <a id="d-link" target="_blank" rel="noopener">在 YouTube 打开</a></p>
+            <div class="link-row" id="d-link-row"></div>
           </div>
         </div>
 
@@ -302,7 +340,19 @@
     </div>
   </main>
 
+  <!-- 选择要连接的视频 / 曲谱 -->
+  <dialog id="link-dlg" class="dialog">
+    <div class="link-dlg">
+      <h3 id="ld-title"></h3>
+      <p class="muted" id="ld-hint"></p>
+      <input id="ld-search" type="search" placeholder="搜索……" autocomplete="off">
+      <ul id="ld-list" class="pick-list"></ul>
+      <div class="actions"><button id="ld-cancel" class="ghost" type="button">取消</button></div>
+    </div>
+  </dialog>
+
   <script src="app.js"></script>
+  <script src="links.js"></script>
   <script src="enhance.js"></script>
 </body>
 </html>

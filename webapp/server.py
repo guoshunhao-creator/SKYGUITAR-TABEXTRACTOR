@@ -479,8 +479,16 @@ def get_video(video_id: str) -> dict:
         "sheets": sheets,
         "pdf": (vdir / "output.pdf").exists(),
         "score": _find_score(video_id),
+        "linked_score": _linked_score_of(video_id),
         "job": _job_view(video_id),
     }
+
+
+def _linked_score_of(video_id: str) -> dict | None:
+    for sid, vid in _effective_links().items():
+        if vid == video_id:
+            return _score_brief(sid)
+    return None
 
 
 def _do_download(video_id: str, log, progress) -> None:
@@ -644,6 +652,7 @@ def list_downloads() -> dict:
             if d.name not in known and VIDEO_ID_RE.match(d.name):
                 _find_video_file(d.name)  # 旧位置的视频会被登记
     items = []
+    by_video = {v: s for s, v in _effective_links().items()}
     for vid, entry in sorted(_load_downloads().items(), key=lambda kv: kv[1].get("downloaded_at") or 0, reverse=True):
         if _find_video_file(vid):
             meta = _load_meta(vid)
@@ -654,6 +663,7 @@ def list_downloads() -> dict:
                     "duration": meta.get("duration"),
                     "thumbnail": meta.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                     "status": _video_status(vid),
+                    "linked_score": _score_brief(by_video[vid]) if vid in by_video else None,
                 }
             )
     return {"video_dir": str(_video_root()), "videos": items}
@@ -999,6 +1009,10 @@ def save_score(video_id: str, body: SaveScoreBody) -> dict:
 @app.get("/api/scores")
 def list_scores() -> dict:
     items = [s for vid in list(_load_scores()) if (s := _find_score(vid))]
+    links = _effective_links()
+    for it in items:
+        vid = links.get(it["id"])
+        it["linked_video"] = _video_brief(vid) if vid else None
     items.sort(key=lambda e: e.get("saved_at") or 0, reverse=True)
     return {"score_dir": str(_score_root()), "scores": items}
 
@@ -1065,7 +1079,108 @@ def delete_score(video_id: str) -> dict:
     if score:
         Path(score["path"]).unlink(missing_ok=True)
     _update_scores(video_id, None)
+    _set_link(video_id, None, forget=True)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- 曲谱与视频的连接（一对一）
+# library/links.json 只记录用户手动设置过的连接：{曲谱ID: 视频ID 或 null（已解除）}。
+# 没有记录的“视频曲谱”（ID 就是视频 ID）自动连接到它的原视频，除非那个视频已被手动连接到别的曲谱。
+
+_link_lock = threading.Lock()
+
+
+def _links_file() -> Path:
+    return LIBRARY / "links.json"
+
+
+def _explicit_links() -> dict[str, str | None]:
+    data = _read_json(_links_file(), {})
+    return data if isinstance(data, dict) else {}
+
+
+def _effective_links() -> dict[str, str]:
+    """当前生效的连接 {曲谱ID: 视频ID}。"""
+    explicit = _explicit_links()
+    scores = _load_scores()
+    result: dict[str, str] = {}
+    used: set[str] = set()
+    for sid, vid in explicit.items():
+        if vid and sid in scores and vid not in used:
+            result[sid] = vid
+            used.add(vid)
+    for sid in scores:
+        if sid not in explicit and VIDEO_ID_RE.match(sid) and sid not in used:
+            result[sid] = sid
+            used.add(sid)
+    return result
+
+
+def _set_link(score_id: str, video_id: str | None, forget: bool = False) -> None:
+    """设置连接；同一个视频原来连着的其他曲谱会被解除（保持一对一）。forget=True 时删除记录（曲谱被删除）。"""
+    with _link_lock:
+        explicit = _explicit_links()
+        if forget:
+            explicit.pop(score_id, None)
+        else:
+            if video_id:
+                for sid, vid in _effective_links().items():
+                    if vid == video_id and sid != score_id:
+                        explicit[sid] = None
+            explicit[score_id] = video_id
+        _write_json(_links_file(), explicit)
+
+
+def _video_brief(video_id: str) -> dict:
+    meta = _load_meta(video_id) if (LIBRARY / "videos" / video_id).is_dir() else {}
+    entry = _load_downloads().get(video_id) or {}
+    ch = _channel_entry(video_id) or {}
+    return {
+        "id": video_id,
+        "title": meta.get("title") or entry.get("title") or ch.get("title") or video_id,
+        "thumbnail": meta.get("thumbnail") or ch.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg",
+        "duration": meta.get("duration") or ch.get("duration"),
+        "downloaded": _find_video_file(video_id) is not None,
+    }
+
+
+def _score_brief(score_id: str) -> dict | None:
+    sc = _find_score(score_id)
+    if not sc:
+        return None
+    return {k: sc.get(k) for k in ("id", "title", "file", "pages", "thumbnail", "saved_at", "source")}
+
+
+@app.get("/api/links")
+def list_links() -> dict:
+    """所有已连接的“视频 + 曲谱”。"""
+    pairs = []
+    for sid, vid in _effective_links().items():
+        sc = _score_brief(sid)
+        if sc:
+            pairs.append({"score": sc, "video": _video_brief(vid)})
+    pairs.sort(key=lambda p: p["score"].get("saved_at") or 0, reverse=True)
+    return {"pairs": pairs}
+
+
+class LinkBody(BaseModel):
+    score_id: str
+    video_id: str | None = None
+
+
+@app.put("/api/links")
+def put_link(body: LinkBody) -> dict:
+    """连接曲谱与视频（video_id 为空表示解除）。"""
+    _check_score_id(body.score_id)
+    if not _find_score(body.score_id):
+        raise HTTPException(404, "曲谱不存在")
+    if body.video_id:
+        _check_id(body.video_id)
+        if not _find_video_file(body.video_id):
+            raise HTTPException(400, "只能连接已下载的视频")
+    _set_link(body.score_id, body.video_id or None)
+    vid = _effective_links().get(body.score_id)
+    return {"score_id": body.score_id, "video": _video_brief(vid) if vid else None}
 
 
 # ---------------------------------------------------------------- PDF 清晰化工具

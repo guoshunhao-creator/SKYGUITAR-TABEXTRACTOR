@@ -4,7 +4,7 @@
 # 用法：
 #   ./start.sh              前台运行：日志直接显示在终端，按 Ctrl+C 停止
 #   ./start.sh -b           后台运行：关掉终端也继续运行，日志写入 library/server.log，用 ./stop.sh 停止
-#   ./start.sh --no-open    不自动打开浏览器（可与 -b 组合）
+#   ./start.sh --open       启动后自动打开浏览器（默认不打开，自己在浏览器访问页面地址即可）
 #   ./start.sh -b --port 9000   其余参数原样传给服务（--port、--cookies-from-browser、--video-dir 等）
 #
 # 前台、后台两种方式都会记录进程号到 library/server.pid，所以都可以在另一个终端用 ./stop.sh 停止。
@@ -16,12 +16,13 @@ cd "$DIR"
 usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
 
 MODE=foreground
-OPEN=--open
+OPEN=""
 ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -b|--background|--bg) MODE=background ;;
     -f|--foreground|--fg) MODE=foreground ;;
+    --open) OPEN=--open ;;
     --no-open) OPEN="" ;;
     -h|--help) usage; exit 0 ;;
     *) ARGS+=("$1") ;;

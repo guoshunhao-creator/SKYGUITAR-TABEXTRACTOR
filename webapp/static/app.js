@@ -4,13 +4,15 @@ const $ = (sel) => document.querySelector(sel);
 const state = {
   tab: "channel",
   // 每个标签页各自的搜索内容与列表滚动位置
-  searches: { channel: "", videos: "", scores: "" },
-  scrolls: { channel: 0, videos: 0, scores: 0 },
+  searches: { channel: "", videos: "", scores: "", pairs: "" },
+  scrolls: { channel: 0, videos: 0, scores: 0, pairs: 0 },
   restoreScroll: null,
   channel: null, // /api/channel 的结果
   videos: [], // 我的视频（已下载）
   scores: [], // 我的曲谱（已保存的 PDF）
+  pairs: [], // 已连接的“视频 + 曲谱”
   currentScore: null,
+  currentPair: null, // “视频+曲谱”里当前打开的曲谱 id
   current: null, // 当前视频 id
   detail: null, // /api/videos/{id} 的结果
   excluded: new Set(), // 当前视频被排除的谱面
@@ -121,6 +123,7 @@ async function loadScores() {
 function reloadCurrentTab() {
   if (state.tab === "videos") return loadVideos();
   if (state.tab === "scores") return loadScores();
+  if (state.tab === "pairs") return loadPairs();
   return loadChannel();
 }
 
@@ -135,7 +138,7 @@ function statusTags(st) {
 
 function renderList() {
   const q = (state.searches[state.tab] || "").trim().toLowerCase();
-  const items = { channel: state.channel ? state.channel.videos : [], videos: state.videos, scores: state.scores }[state.tab];
+  const items = { channel: state.channel ? state.channel.videos : [], videos: state.videos, scores: state.scores, pairs: state.pairs }[state.tab];
   const words = q.split(/\s+/).filter(Boolean);
   const filtered = items.filter((v) => words.every((w) => (v.title || "").toLowerCase().includes(w)));
   const list = $("#video-list");
@@ -145,8 +148,17 @@ function renderList() {
   list.innerHTML = "";
   requestAnimationFrame(() => { list.scrollTop = scrollTo; });
   if (!filtered.length) {
-    const empty = { channel: "点“刷新频道列表”读取曲目", videos: "还没有下载过视频", scores: "还没有保存曲谱：生成 PDF 后点“保存到我的曲谱”" };
+    const empty = {
+      channel: "点“刷新频道列表”读取曲目",
+      videos: "还没有下载过视频",
+      scores: "还没有保存曲谱：生成 PDF 后点“保存到我的曲谱”",
+      pairs: "还没有连接的视频和曲谱：在“我的曲谱”或“我的视频”里点“连接”",
+    };
     list.append(el("li", { class: "muted", text: items.length ? "没有匹配的曲目" : empty[state.tab] }));
+    return;
+  }
+  if (state.tab === "pairs") {
+    renderPairItems(filtered, list);
     return;
   }
   if (state.tab === "scores") {
@@ -182,6 +194,7 @@ function renderList() {
 // ------------------------------------------------------------ 工作区
 
 async function selectVideo(id) {
+  hidePair();
   state.current = id;
   state.currentScore = null;
   $("#score-view").classList.add("hidden");
@@ -237,6 +250,7 @@ function renderDetail() {
   $("#d-title").textContent = d.title || d.id;
   $("#d-duration").textContent = fmtDuration(d.duration);
   $("#d-link").href = d.url;
+  renderVideoLink(d);
   renderJob($("#job"), d.job);
 
   // 1 下载
@@ -557,6 +571,7 @@ const SEARCH_PLACEHOLDER = {
   channel: "搜索频道曲目，如 canon、chopin……",
   videos: "搜索我的视频……",
   scores: "搜索我的曲谱……",
+  pairs: "搜索视频或曲谱……",
 };
 
 $("#search").addEventListener("input", () => {
@@ -582,6 +597,7 @@ async function showScore(id) {
   await loadScores();
   const sc = state.scores.find((x) => x.id === id);
   if (!sc) return;
+  hidePair();
   state.currentScore = id;
   clearTimeout(state.pollTimer);
   $("#empty").classList.add("hidden");
@@ -603,6 +619,7 @@ async function showScore(id) {
   $("#sv-download").href = `/api/scores/${id}/pdf?download=true&v=${v}`;
   $("#sv-frame").src = `/api/scores/${id}/pdf?v=${v}`;
   $("#sv-video").textContent = id.startsWith("pdf_") ? "回到清晰化工具" : "打开对应视频";
+  renderScoreLink(sc);
   renderList();
 }
 
@@ -735,5 +752,21 @@ document.querySelectorAll(".tab").forEach((btn) => btn.addEventListener("click",
   $("#channel-info").textContent = "";
   reloadCurrentTab().catch((err) => alert(err.message));
 }));
+
+// ------------------------------------------------------------ 收起 / 展开左侧列表（记住上次的状态）
+
+function applySidebar(collapsed) {
+  $("#video-mode").classList.toggle("side-collapsed", collapsed);
+  const tip = collapsed ? "展开左侧列表" : "收起左侧列表";
+  $("#side-toggle").textContent = collapsed ? "›" : "‹";
+  $("#side-toggle").title = tip;
+  $("#side-toggle").setAttribute("aria-label", tip);
+}
+$("#side-toggle").addEventListener("click", () => {
+  const collapsed = !$("#video-mode").classList.contains("side-collapsed");
+  localStorage.setItem("gte-side-collapsed", collapsed ? "1" : "0");
+  applySidebar(collapsed);
+});
+applySidebar(localStorage.getItem("gte-side-collapsed") === "1");
 
 loadChannel().catch((err) => { $("#channel-info").textContent = `读取失败：${err.message}`; });
