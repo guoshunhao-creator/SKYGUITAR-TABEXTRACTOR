@@ -1,4 +1,9 @@
 Pillow>=10.0.0
+numpy>=1.24
 imagehash>=4.3.1
 pypdf>=4.0.0
 yt-dlp>=2025.1.0
+# 网页界面
+fastapi>=0.110
+uvicorn>=0.29
+starlette>=0.39  # 视频播放拖动进度需要 Range 支持

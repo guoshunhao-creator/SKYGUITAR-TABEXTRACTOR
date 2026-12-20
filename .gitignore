@@ -1,6 +1,10 @@
 # Local media & output directories
 /pdf/
 /mp4/
+/library/
+/downloadedVideo/
+/savedScores/
+.panel_probe_*/
 .pdf_frames_*/
 
 # Virtual environments & caches
@@ -14,3 +18,7 @@ __pycache__/
 
 # OS files
 .DS_Store
+
+# mutagen 同步配置（含服务器地址和本机路径，不入库）
+mutagen.yml
+mutagen.yml.lock

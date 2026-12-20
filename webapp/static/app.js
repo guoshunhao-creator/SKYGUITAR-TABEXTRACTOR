@@ -1,0 +1,697 @@
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+const state = {
+  tab: "channel",
+  // 每个标签页各自的搜索内容与列表滚动位置
+  searches: { channel: "", videos: "", scores: "" },
+  scrolls: { channel: 0, videos: 0, scores: 0 },
+  restoreScroll: null,
+  channel: null, // /api/channel 的结果
+  videos: [], // 我的视频（已下载）
+  scores: [], // 我的曲谱（已保存的 PDF）
+  currentScore: null,
+  current: null, // 当前视频 id
+  detail: null, // /api/videos/{id} 的结果
+  excluded: new Set(), // 当前视频被排除的谱面
+  pollTimer: null,
+  channelTimer: null,
+  lastJobState: null,
+};
+
+// ------------------------------------------------------------ 工具
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const data = await res.json();
+      msg = data.detail || msg;
+    } catch (_) { /* 非 JSON */ }
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  return res.json();
+}
+
+function fmtDuration(sec) {
+  if (!sec && sec !== 0) return "";
+  sec = Math.round(sec);
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) node.append(c);
+  return node;
+}
+
+function excludedKey(id) {
+  return `gte-excluded-${id}`;
+}
+
+function renderJob(box, job) {
+  if (!job) {
+    box.classList.add("hidden");
+    return;
+  }
+  const names = { download: "下载视频", extract: "提取谱面", pdf: "生成 PDF", refresh: "刷新频道列表" };
+  const stateText = { running: "进行中", done: "完成", error: "失败" }[job.state] || job.state;
+  box.className = `job ${job.state}`;
+  box.innerHTML = "";
+  box.append(el("div", { text: `${names[job.step] || job.step}：${stateText} — ${job.message || ""}` }));
+  if (job.state === "running") {
+    const bar = el("div", { class: "bar" }, [el("div")]);
+    bar.firstChild.style.width = `${Math.round((job.progress || 0) * 100)}%`;
+    box.append(bar);
+  }
+  if (job.log && job.log.length > 1) {
+    box.append(el("pre", { text: job.log.join("\n") }));
+  }
+}
+
+// ------------------------------------------------------------ 左侧列表
+
+async function loadChannel() {
+  state.channel = await api("/api/channel");
+  const ch = state.channel;
+  if (state.tab !== "channel") return;
+  $("#channel-info").textContent = ch.fetched_at
+    ? `${ch.channel || "频道"} · ${ch.videos.length} 首 · ${new Date(ch.fetched_at * 1000).toLocaleDateString()} 更新`
+    : "尚未读取频道列表";
+  renderJob($("#channel-job"), ch.job && (ch.job.state !== "done" || Date.now() / 1000 - ch.job.finished < 5) ? ch.job : null);
+  clearTimeout(state.channelTimer);
+  if (ch.job && ch.job.state === "running") {
+    state.channelWasRunning = true;
+    state.channelTimer = setTimeout(loadChannel, 1500);
+  } else if (state.channelWasRunning) {
+    // 刷新刚结束：再取一次以显示完成提示，几秒后提示自动消失
+    state.channelWasRunning = false;
+    state.channelTimer = setTimeout(loadChannel, 6000);
+  }
+  renderList();
+}
+
+async function loadVideos() {
+  const r = await api("/api/downloads");
+  state.videos = r.videos;
+  if (state.tab === "videos") $("#channel-info").textContent = `${r.videos.length} 个视频 · 保存在 ${r.video_dir}`;
+  renderList();
+}
+
+async function loadScores() {
+  const r = await api("/api/scores");
+  state.scores = r.scores;
+  if (state.tab === "scores") $("#channel-info").textContent = `${r.scores.length} 份曲谱 · 保存在 ${r.score_dir}`;
+  renderList();
+}
+
+function reloadCurrentTab() {
+  if (state.tab === "videos") return loadVideos();
+  if (state.tab === "scores") return loadScores();
+  return loadChannel();
+}
+
+function statusTags(st) {
+  const tags = [];
+  if (!st) return tags;
+  if (st.pdf) tags.push(el("span", { class: "tag ok", text: "PDF 已生成" }));
+  else if (st.sheets) tags.push(el("span", { class: "tag ok", text: `已提取 ${st.sheets} 行` }));
+  else if (st.downloaded) tags.push(el("span", { class: "tag", text: "已下载" }));
+  return tags;
+}
+
+function renderList() {
+  const q = (state.searches[state.tab] || "").trim().toLowerCase();
+  const items = { channel: state.channel ? state.channel.videos : [], videos: state.videos, scores: state.scores }[state.tab];
+  const words = q.split(/\s+/).filter(Boolean);
+  const filtered = items.filter((v) => words.every((w) => (v.title || "").toLowerCase().includes(w)));
+  const list = $("#video-list");
+  // 重建列表前记下滚动位置；切换标签页时改用该标签页上次的位置
+  const scrollTo = state.restoreScroll ?? list.scrollTop;
+  state.restoreScroll = null;
+  list.innerHTML = "";
+  requestAnimationFrame(() => { list.scrollTop = scrollTo; });
+  if (!filtered.length) {
+    const empty = { channel: "点“刷新频道列表”读取曲目", videos: "还没有下载过视频", scores: "还没有保存曲谱：生成 PDF 后点“保存到我的曲谱”" };
+    list.append(el("li", { class: "muted", text: items.length ? "没有匹配的曲目" : empty[state.tab] }));
+    return;
+  }
+  if (state.tab === "scores") {
+    for (const sc of filtered) {
+      const li = el("li", { onclick: () => showScore(sc.id) }, [
+        el("img", { src: sc.thumbnail || `https://i.ytimg.com/vi/${sc.id}/mqdefault.jpg`, loading: "lazy", alt: "" }),
+        el("div", {}, [
+          el("div", { class: "t", text: sc.title }),
+          el("div", { class: "m" }, [
+            el("span", { text: sc.pages ? `${sc.pages} 页` : "" }),
+            el("span", { text: new Date(sc.saved_at * 1000).toLocaleDateString() }),
+          ]),
+        ]),
+      ]);
+      if (sc.id === state.currentScore) li.classList.add("active");
+      list.append(li);
+    }
+    return;
+  }
+  for (const v of filtered.slice(0, 500)) {
+    const li = el("li", { onclick: () => selectVideo(v.id) }, [
+      el("img", { src: v.thumbnail || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`, loading: "lazy", alt: "" }),
+      el("div", {}, [
+        el("div", { class: "t", text: v.title || v.id }),
+        el("div", { class: "m" }, [el("span", { text: fmtDuration(v.duration) }), ...statusTags(v.status)]),
+      ]),
+    ]);
+    if (v.id === state.current && !state.currentScore) li.classList.add("active");
+    list.append(li);
+  }
+}
+
+// ------------------------------------------------------------ 工作区
+
+async function selectVideo(id) {
+  state.current = id;
+  state.currentScore = null;
+  $("#score-view").classList.add("hidden");
+  $("#sv-frame").removeAttribute("src");
+  state.lastJobState = null;
+  try {
+    state.excluded = new Set(JSON.parse(localStorage.getItem(excludedKey(id)) || "[]"));
+  } catch (_) {
+    state.excluded = new Set();
+  }
+  $("#empty").classList.add("hidden");
+  $("#detail").classList.remove("hidden");
+  $("#pdf-frame").classList.add("hidden");
+  $("#o-title").value = "";
+  $("#p-start").value = "";
+  $("#p-end").value = "";
+  renderList();
+  await refreshDetail();
+  if (state.detail && state.detail.pdf) showPdf();
+}
+
+async function refreshDetail() {
+  const id = state.current;
+  if (!id) return;
+  const d = await api(`/api/videos/${id}`);
+  if (id !== state.current) return;
+  state.detail = d;
+  renderDetail();
+
+  clearTimeout(state.pollTimer);
+  const job = d.job;
+  if (job && job.state === "running") {
+    state.pollTimer = setTimeout(refreshDetail, 1000);
+  } else if (state.lastJobState === "running") {
+    // 任务刚结束：刷新左侧状态
+    reloadCurrentTab();
+    if (job && job.step === "pdf" && job.state === "done") showPdf();
+  }
+  state.lastJobState = job ? job.state : null;
+}
+
+function setStep(id, { done, enabled, badge }) {
+  const step = $(id);
+  step.classList.toggle("done", !!done);
+  step.classList.toggle("disabled", !enabled);
+  step.querySelector(".badge").textContent = badge || "";
+}
+
+function renderDetail() {
+  const d = state.detail;
+  const running = d.job && d.job.state === "running";
+  $("#d-thumb").src = d.thumbnail || "";
+  $("#d-title").textContent = d.title || d.id;
+  $("#d-duration").textContent = fmtDuration(d.duration);
+  $("#d-link").href = d.url;
+  renderJob($("#job"), d.job);
+
+  // 1 下载
+  const downloaded = !!d.video_file;
+  setStep("#step-download", {
+    done: downloaded,
+    enabled: true,
+    badge: downloaded ? `已下载 ${(d.video_size / 1e6).toFixed(1)} MB` : "",
+  });
+  $("#s1-info").textContent = downloaded
+    ? `已保存：${d.video_dir}/${d.video_file}${d.resolution ? `（${d.resolution}）` : ""}。已下载的视频不会重复下载；谱面提取完成后可以删除视频节省空间。`
+    : d.sheets.length
+      ? "视频文件已删除，谱面仍保留；需要重新提取时再下载。"
+      : `只下载画面，不含音频，通常几十 MB；按标题命名，保存到 ${d.video_dir}`;
+  $("#btn-download").classList.toggle("hidden", downloaded);
+  $("#btn-download").disabled = running;
+  $("#btn-delete-video").classList.toggle("hidden", !downloaded);
+  $("#btn-delete-video").disabled = running;
+
+  setupMedia(d, downloaded);
+
+  // 2 提取
+  const ex = d.extract;
+  setStep("#step-extract", {
+    done: d.sheets.length > 0,
+    enabled: downloaded || d.sheets.length > 0,
+    badge: d.sheets.length ? `${d.sheets.length} 行` : "",
+  });
+  if (ex) {
+    const det = ex.detection;
+    $("#s2-info").textContent = det
+      ? `自动识别：谱面区域 y=${det.box.top}–${det.box.bottom}（共 ${det.box.frame_h} 像素高），时间 ${ex.start.slice(0, 8)} ~ ${(ex.end || "").slice(0, 8)}，抽取 ${ex.raw_frames} 帧，保留 ${ex.sheets} 行。`
+      : `手动裁切 ${ex.crop || "整个画面"}，抽取 ${ex.raw_frames} 帧，保留 ${ex.sheets} 行。`;
+  } else {
+    $("#s2-info").textContent = "自动识别乐谱面板的位置和出现时间，不会切掉顶部的速度、把位等记号；开头的红框指法图会自动去掉。";
+  }
+  $("#btn-extract").textContent = d.sheets.length ? "重新提取" : "提取";
+  $("#btn-extract").disabled = running || !downloaded;
+
+  // 3 检查
+  const sheetsBox = $("#sheets");
+  const keep = d.sheets.filter((n) => !state.excluded.has(n));
+  setStep("#step-sheets", {
+    done: d.sheets.length > 0,
+    enabled: d.sheets.length > 0,
+    badge: d.sheets.length ? `保留 ${keep.length} / ${d.sheets.length}` : "",
+  });
+  $("#s3-info").textContent = d.sheets.length ? "点击某一行可排除/恢复（如重复行、片尾画面）。" : "提取后在这里检查每一行谱面。";
+  const sig = d.sheets.join(",") + (ex ? ex.at : "");
+  if (sheetsBox.dataset.sig !== sig) {
+    sheetsBox.dataset.sig = sig;
+    sheetsBox.innerHTML = "";
+    const bust = ex ? Math.round(ex.at) : 0;
+    d.sheets.forEach((name, i) => {
+      const card = el("div", { class: "sheet", "data-name": name, onclick: () => toggleSheet(name) }, [
+        el("img", { src: `/api/videos/${d.id}/sheets/${name}?v=${bust}`, loading: "lazy", alt: name }),
+        el("span", { class: "idx", text: `第 ${i + 1} 行` }),
+      ]);
+      sheetsBox.append(card);
+    });
+  }
+  for (const card of sheetsBox.children) {
+    card.classList.toggle("off", state.excluded.has(card.dataset.name));
+  }
+
+  // 4 PDF
+  setStep("#step-pdf", { done: d.pdf, enabled: d.sheets.length > 0, badge: d.pdf ? "已生成" : "" });
+  if (!$("#o-title").value) {
+    $("#o-title").value = (d.pdf_info && d.pdf_info.params.title) || d.pdf_title_default || "";
+  }
+  $("#btn-pdf").disabled = running || keep.length === 0;
+  $("#pdf-links").classList.toggle("hidden", !d.pdf);
+  const scoreStatus = $("#score-status");
+  const pdfAt = d.pdf_info ? d.pdf_info.at : 0;
+  if (d.pdf && d.score) {
+    const newer = d.score.saved_at >= pdfAt;
+    scoreStatus.textContent = newer
+      ? `已保存到我的曲谱：${d.score.file}`
+      : `我的曲谱里是之前保存的版本（${new Date(d.score.saved_at * 1000).toLocaleString()}），点“保存到我的曲谱”可用当前 PDF 覆盖。`;
+    scoreStatus.classList.remove("hidden");
+    $("#btn-save-score").textContent = newer ? "重新保存" : "保存到我的曲谱（覆盖）";
+  } else {
+    scoreStatus.classList.add("hidden");
+    $("#btn-save-score").textContent = "保存到我的曲谱";
+  }
+  $("#btn-save-score").disabled = running;
+  if (d.pdf) {
+    const v = d.pdf_info ? Math.round(d.pdf_info.at) : Date.now();
+    $("#pdf-open").href = `/api/videos/${d.id}/pdf?v=${v}`;
+    $("#pdf-download").href = `/api/videos/${d.id}/pdf?download=true&v=${v}`;
+  }
+}
+
+// ------------------------------------------------------------ 播放器与试听
+
+function fmtTime(sec) {
+  if (!isFinite(sec) || sec < 0) return "";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = (sec % 60).toFixed(1).padStart(4, "0");
+  const mm = String(m).padStart(2, "0");
+  return h ? `${h}:${mm}:${s}` : `${mm}:${s}`;
+}
+
+function parseTime(text) {
+  if (!text || !text.trim()) return null;
+  const parts = text.trim().split(":").map(Number);
+  if (parts.some((p) => !isFinite(p))) return null;
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
+
+function mediaDuration() {
+  const a = $("#audio");
+  if (a && isFinite(a.duration) && a.duration > 0) return a.duration;
+  return (state.detail && state.detail.duration) || 0;
+}
+
+function setupMedia(d, downloaded) {
+  const player = $("#player");
+  const audio = $("#audio");
+  const src = downloaded ? `/api/videos/${d.id}/media?f=${encodeURIComponent(d.video_file)}` : "";
+  if (player.dataset.src !== src) {
+    player.dataset.src = src;
+    audio.dataset.src = src;
+    player.pause();
+    audio.pause();
+    if (src) {
+      player.src = src;
+      audio.src = d.has_audio ? src : "";
+    } else {
+      player.removeAttribute("src");
+      audio.removeAttribute("src");
+      player.load();
+    }
+    const img = $("#wave-img");
+    img.classList.add("hidden");
+    $("#wave-msg").textContent = "";
+    if (src && d.has_audio) {
+      $("#wave-msg").textContent = "正在生成波形……";
+      img.onload = () => { img.classList.remove("hidden"); $("#wave-msg").textContent = ""; };
+      img.onerror = () => { $("#wave-msg").textContent = "波形生成失败（不影响试听）"; };
+      img.src = `/api/videos/${d.id}/waveform?f=${encodeURIComponent(d.video_file)}`;
+    }
+  }
+  player.classList.toggle("hidden", !downloaded);
+  $("#audio-box").classList.toggle("hidden", !(downloaded && d.has_audio));
+  $("#audio-missing").classList.toggle("hidden", !(downloaded && !d.has_audio));
+  updateWaveMarks();
+}
+
+function updateWaveMarks() {
+  const dur = mediaDuration();
+  const sel = $("#wave-sel");
+  const last = $("#wave-last");
+  if (!dur) {
+    sel.classList.add("hidden");
+    last.classList.add("hidden");
+    return;
+  }
+  const pct = (t) => `${Math.max(0, Math.min(100, (t / dur) * 100))}%`;
+  const start = parseTime($("#p-start").value);
+  const end = parseTime($("#p-end").value);
+  if (start !== null || end !== null) {
+    const s = start ?? 0;
+    const e = end ?? dur;
+    sel.style.left = pct(s);
+    sel.style.width = `calc(${pct(Math.max(0, e - s))})`;
+    sel.classList.remove("hidden");
+  } else {
+    sel.classList.add("hidden");
+  }
+  const ex = state.detail && state.detail.extract;
+  const ls = ex && parseTime(ex.start);
+  const le = ex && ex.end ? parseTime(ex.end) : dur;
+  if (ex && ls !== null) {
+    last.style.left = pct(ls);
+    last.style.width = pct(Math.max(0, le - ls));
+    last.classList.remove("hidden");
+  } else {
+    last.classList.add("hidden");
+  }
+}
+
+function updateCursor() {
+  const a = $("#audio");
+  const dur = mediaDuration();
+  $("#cur-time").textContent = fmtTime(a.currentTime || 0);
+  $("#wave-cursor").style.left = dur ? `${(a.currentTime / dur) * 100}%` : "0";
+}
+
+$("#audio").addEventListener("timeupdate", updateCursor);
+$("#audio").addEventListener("loadedmetadata", () => { updateWaveMarks(); updateCursor(); });
+$("#wave").addEventListener("click", (e) => {
+  const a = $("#audio");
+  const dur = mediaDuration();
+  if (!dur || !a.src) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  a.currentTime = ((e.clientX - rect.left) / rect.width) * dur;
+  updateCursor();
+});
+// 两个播放器同时只播放一个
+$("#audio").addEventListener("play", () => $("#player").pause());
+$("#player").addEventListener("play", () => $("#audio").pause());
+$("#btn-set-start").addEventListener("click", () => { $("#p-start").value = fmtTime($("#audio").currentTime); updateWaveMarks(); });
+$("#btn-set-end").addEventListener("click", () => { $("#p-end").value = fmtTime($("#audio").currentTime); updateWaveMarks(); });
+$("#btn-clear-range").addEventListener("click", () => { $("#p-start").value = ""; $("#p-end").value = ""; updateWaveMarks(); });
+$("#p-start").addEventListener("input", updateWaveMarks);
+$("#p-end").addEventListener("input", updateWaveMarks);
+
+function toggleSheet(name) {
+  if (state.excluded.has(name)) state.excluded.delete(name);
+  else state.excluded.add(name);
+  localStorage.setItem(excludedKey(state.current), JSON.stringify([...state.excluded]));
+  renderDetail();
+}
+
+function showPdf() {
+  const d = state.detail;
+  if (!d || !d.pdf) return;
+  const frame = $("#pdf-frame");
+  frame.src = `/api/videos/${d.id}/pdf?v=${Date.now()}`;
+  frame.classList.remove("hidden");
+}
+
+async function runAction(fn) {
+  try {
+    await fn();
+    state.lastJobState = "running";
+    await refreshDetail();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function numberOf(sel) {
+  return Number($(sel).value);
+}
+
+// ------------------------------------------------------------ 事件
+
+$("#btn-download").addEventListener("click", () =>
+  runAction(() => api(`/api/videos/${state.current}/download`, { method: "POST" })));
+
+$("#btn-delete-video").addEventListener("click", async () => {
+  if (!confirm("删除已下载的视频文件？谱面图片和 PDF 会保留。")) return;
+  try {
+    await api(`/api/videos/${state.current}/video`, { method: "DELETE" });
+    await refreshDetail();
+  } catch (err) { alert(err.message); }
+});
+
+$("#btn-extract").addEventListener("click", () => {
+  state.excluded = new Set();
+  localStorage.removeItem(excludedKey(state.current));
+  $("#pdf-frame").classList.add("hidden");
+  runAction(() => api(`/api/videos/${state.current}/extract`, {
+    method: "POST",
+    body: {
+      fps: numberOf("#p-fps"),
+      threshold: numberOf("#p-threshold"),
+      start: $("#p-start").value || null,
+      end: $("#p-end").value || null,
+      crop: $("#p-crop").value || null,
+    },
+  }));
+});
+
+$("#btn-all").addEventListener("click", () => {
+  state.excluded = new Set();
+  localStorage.removeItem(excludedKey(state.current));
+  renderDetail();
+});
+$("#btn-none").addEventListener("click", () => {
+  state.excluded = new Set(state.detail.sheets);
+  localStorage.setItem(excludedKey(state.current), JSON.stringify([...state.excluded]));
+  renderDetail();
+});
+
+$("#btn-pdf").addEventListener("click", () => {
+  const d = state.detail;
+  runAction(() => api(`/api/videos/${state.current}/pdf`, {
+    method: "POST",
+    body: {
+      sheets: d.sheets.filter((n) => !state.excluded.has(n)),
+      title: $("#o-title").value.trim() || null,
+      clean_highlight: $("#o-clean").checked,
+      landscape: $("#o-landscape").checked,
+      margin_top_mm: numberOf("#o-mt"),
+      margin_bottom_mm: numberOf("#o-mb"),
+      margin_mm: numberOf("#o-m"),
+      gap_mm: numberOf("#o-gap"),
+      per_page: numberOf("#o-per"),
+      dpi: numberOf("#o-dpi"),
+    },
+  }));
+});
+
+$("#refresh-btn").addEventListener("click", async () => {
+  try {
+    const url = (state.channel && state.channel.channel_url) || undefined;
+    await api("/api/channel/refresh", { method: "POST", body: url ? { channel_url: url } : {} });
+    await loadChannel();
+  } catch (err) { alert(err.message); }
+});
+
+$("#add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = $("#add-url").value.trim();
+  if (!url) return;
+  try {
+    const r = await api("/api/videos", { method: "POST", body: { url } });
+    $("#add-url").value = "";
+    selectVideo(r.id);
+  } catch (err) { alert(err.message); }
+});
+
+const SEARCH_PLACEHOLDER = {
+  channel: "搜索频道曲目，如 canon、chopin……",
+  videos: "搜索我的视频……",
+  scores: "搜索我的曲谱……",
+};
+
+$("#search").addEventListener("input", () => {
+  state.searches[state.tab] = $("#search").value;
+  $("#video-list").scrollTop = 0;
+  renderList();
+});
+
+// ------------------------------------------------------------ 我的曲谱
+
+$("#btn-save-score").addEventListener("click", async () => {
+  try {
+    await api(`/api/videos/${state.current}/save-score`, {
+      method: "POST",
+      body: { title: $("#o-title").value.trim() || null },
+    });
+    await refreshDetail();
+    if (state.tab === "scores") loadScores();
+  } catch (err) { alert(err.message); }
+});
+
+async function showScore(id) {
+  await loadScores();
+  const sc = state.scores.find((x) => x.id === id);
+  if (!sc) return;
+  state.currentScore = id;
+  clearTimeout(state.pollTimer);
+  $("#empty").classList.add("hidden");
+  $("#detail").classList.add("hidden");
+  $("#player").pause();
+  $("#audio").pause();
+  $("#score-view").classList.remove("hidden");
+  $("#sv-thumb").src = sc.thumbnail || "";
+  $("#sv-title").textContent = sc.title;
+  $("#sv-info").textContent = [
+    sc.pages ? `${sc.pages} 页` : "",
+    `${(sc.size / 1e6).toFixed(1)} MB`,
+    `保存于 ${new Date(sc.saved_at * 1000).toLocaleString()}`,
+    sc.path,
+  ].filter(Boolean).join(" · ");
+  const v = Math.round(sc.saved_at);
+  $("#sv-open").href = `/api/scores/${id}/pdf?v=${v}`;
+  $("#sv-download").href = `/api/scores/${id}/pdf?download=true&v=${v}`;
+  $("#sv-frame").src = `/api/scores/${id}/pdf?v=${v}`;
+  renderList();
+}
+
+$("#sv-video").addEventListener("click", () => { if (state.currentScore) selectVideo(state.currentScore); });
+$("#sv-delete").addEventListener("click", async () => {
+  const id = state.currentScore;
+  if (!id || !confirm("删除这份曲谱？PDF 文件也会被删除（视频和提取的谱面不受影响）。")) return;
+  try {
+    await api(`/api/scores/${id}`, { method: "DELETE" });
+    state.currentScore = null;
+    $("#score-view").classList.add("hidden");
+    $("#sv-frame").removeAttribute("src");
+    $("#empty").classList.remove("hidden");
+    await loadScores();
+  } catch (err) { alert(err.message); }
+});
+
+// ------------------------------------------------------------ 设置
+
+async function openSettings() {
+  try {
+    const st = await api("/api/settings");
+    const sel = $("#set-resolution");
+    sel.innerHTML = "";
+    for (const o of st.resolution_options) {
+      sel.append(el("option", { value: o.value, text: o.label }));
+    }
+    sel.value = st.resolution;
+    $("#set-video-dir").value = st.video_dir === st.default_video_dir ? "" : st.video_dir;
+    $("#set-default-dir").textContent = st.default_video_dir;
+    $("#set-score-dir").value = st.score_dir === st.default_score_dir ? "" : st.score_dir;
+    $("#set-default-score-dir").textContent = st.default_score_dir;
+    $("#set-port").value = st.port;
+    const ck = $("#set-cookies");
+    ck.innerHTML = "";
+    for (const o of st.cookies_options) ck.append(el("option", { value: o.value, text: o.label }));
+    ck.value = st.cookies_browser;
+    $("#set-cookies-cli").textContent = st.cookies_cli ? `当前服务启动时用了 --cookies-from-browser ${st.cookies_cli}，以它为准。` : "";
+    $("#set-cookies-cli").classList.toggle("hidden", !st.cookies_cli);
+    $("#set-default-port").textContent = st.default_port;
+    $("#set-running-port").textContent = st.running_port || location.port || "-";
+    $("#set-error").classList.add("hidden");
+    $("#settings-dlg").showModal();
+  } catch (err) { alert(err.message); }
+}
+
+$("#btn-settings").addEventListener("click", openSettings);
+$("#set-cancel").addEventListener("click", () => $("#settings-dlg").close());
+$("#settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#set-save").disabled = true;
+  try {
+    const saved = await api("/api/settings", {
+      method: "PUT",
+      body: {
+        resolution: $("#set-resolution").value,
+        video_dir: $("#set-video-dir").value.trim() || null,
+        score_dir: $("#set-score-dir").value.trim() || null,
+        port: $("#set-port").value ? Number($("#set-port").value) : null,
+        cookies_browser: $("#set-cookies").value,
+      },
+    });
+    $("#settings-dlg").close();
+    const running = Number(saved.running_port || location.port);
+    if (saved.port !== running) {
+      alert(`端口已改为 ${saved.port}，重启服务后生效。\n之后请访问：http://${location.hostname}:${saved.port}`);
+    }
+    if (state.current) refreshDetail();
+    if (state.tab !== "channel") reloadCurrentTab();
+  } catch (err) {
+    $("#set-error").textContent = err.message;
+    $("#set-error").classList.remove("hidden");
+  } finally {
+    $("#set-save").disabled = false;
+  }
+});
+
+document.querySelectorAll(".tab").forEach((btn) => btn.addEventListener("click", () => {
+  if (btn.dataset.tab === state.tab) return;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+  state.scrolls[state.tab] = $("#video-list").scrollTop;
+  state.tab = btn.dataset.tab;
+  $("#search").value = state.searches[state.tab];
+  $("#search").placeholder = SEARCH_PLACEHOLDER[state.tab];
+  state.restoreScroll = state.scrolls[state.tab];
+  // 刷新频道列表、按链接添加只在“频道曲目”里显示
+  $("#refresh-btn").classList.toggle("hidden", state.tab !== "channel");
+  document.querySelector(".add-url").classList.toggle("hidden", state.tab !== "channel");
+  $("#channel-job").classList.toggle("hidden", state.tab !== "channel");
+  $("#channel-info").textContent = "";
+  reloadCurrentTab().catch((err) => alert(err.message));
+}));
+
+loadChannel().catch((err) => { $("#channel-info").textContent = `读取失败：${err.message}`; });

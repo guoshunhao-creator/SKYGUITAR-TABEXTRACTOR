@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GuitarTabExtract · 吉他谱提取</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>🎸 GuitarTabExtract</h1>
+    <span class="sub">从 SKY GUITAR 视频提取可打印的吉他谱</span>
+    <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 .06-.94 7.07 7.07 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.26.42.5.42h3.84c.24 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+    </button>
+  </header>
+
+  <div class="notice" role="note">
+    <b>版权声明：</b>本工具仅为探索“从视频自动提取谱面”的技术而制作，只供个人学习、练习使用。视频及谱面的版权归
+    <a href="https://www.youtube.com/@SkyGuitar" target="_blank" rel="noopener">SKY GUITAR</a>
+    及原作者所有。严禁将提取的内容用于任何商业用途，严禁公开分发、转载、出售，或以其他方式侵害 SKY GUITAR 的知识产权。
+    如果喜欢这些作品，请订阅 SKY GUITAR 频道，并通过其官方渠道获取正版谱面，支持创作者。
+  </div>
+
+  <dialog id="settings-dlg" class="dialog">
+    <form id="settings-form" method="dialog">
+      <h3>设置</h3>
+      <label class="field">下载视频的分辨率
+        <select id="set-resolution"></select>
+        <span class="muted">分辨率越高谱面越清晰，文件也越大；没有该分辨率时自动选择接近的较低分辨率。</span>
+      </label>
+      <label class="field">视频保存目录
+        <input id="set-video-dir" placeholder="完整路径">
+        <span class="muted">缺省：<code id="set-default-dir"></code>（留空即使用缺省目录）。更改后新下载的视频保存到新目录，已下载的视频仍留在原处，照常可用。</span>
+      </label>
+      <label class="field">曲谱保存目录
+        <input id="set-score-dir" placeholder="完整路径">
+        <span class="muted">缺省：<code id="set-default-score-dir"></code>（留空即使用缺省目录）。更改后新保存的曲谱放到新目录，已保存的曲谱仍留在原处，照常可用。</span>
+      </label>
+      <label class="field">下载时使用浏览器 cookies
+        <select id="set-cookies"></select>
+        <span class="muted">平时不需要。只有下载报错“需要登录 / 确认不是机器人”、或遇到年龄限制视频时，选一个已登录 YouTube 的浏览器。
+          读取 Chrome/Edge 的 cookies 时 macOS 会弹窗要求访问钥匙串；Safari 需要给终端“完全磁盘访问权限”。用登录账号大量下载有被 YouTube 限制账号的风险。</span>
+        <span id="set-cookies-cli" class="muted hidden"></span>
+      </label>
+      <label class="field">网页端口号
+        <input id="set-port" type="number" min="1024" max="65535">
+        <span class="muted">缺省 <code id="set-default-port"></code>，当前运行在 <code id="set-running-port"></code>。修改后需要重启服务才生效，之后用新端口访问。</span>
+      </label>
+      <p id="set-error" class="error hidden"></p>
+      <div class="dlg-actions">
+        <button type="button" id="set-cancel" class="ghost">取消</button>
+        <button type="submit" id="set-save">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <main class="layout">
+    <!-- 左侧：频道曲目 -->
+    <aside class="sidebar">
+      <div class="side-head">
+        <div class="tabs">
+          <button class="tab active" data-tab="channel">频道曲目</button>
+          <button class="tab" data-tab="videos">我的视频</button>
+          <button class="tab" data-tab="scores">我的曲谱</button>
+        </div>
+        <input id="search" type="search" placeholder="搜索频道曲目，如 canon、chopin……" autocomplete="off">
+        <div class="side-tools">
+          <span id="channel-info" class="muted"></span>
+          <button id="refresh-btn" class="small">刷新频道列表</button>
+        </div>
+        <details class="add-url">
+          <summary>按链接添加其他视频</summary>
+          <form id="add-form">
+            <input id="add-url" placeholder="YouTube 链接或视频 ID">
+            <button class="small" type="submit">添加</button>
+          </form>
+        </details>
+        <div id="channel-job" class="job hidden"></div>
+      </div>
+      <ul id="video-list" class="video-list"></ul>
+    </aside>
+
+    <!-- 右侧：工作区 -->
+    <section id="workspace" class="workspace">
+      <div id="empty" class="empty">
+        <p>从左侧选择一首曲目，然后按步骤操作：</p>
+        <ol>
+          <li><b>下载视频</b>：只下载画面（最高 1080p）</li>
+          <li><b>提取谱面</b>：自动识别乐谱区域和出现时间，每行谱面保留一张</li>
+          <li><b>检查谱面</b>：取消勾选不需要的行</li>
+          <li><b>生成 PDF</b>：清除高亮、加标题、按 A4 排版，可直接打印</li>
+        </ol>
+        <p class="muted">第一次使用请先点左上角“刷新频道列表”。</p>
+      </div>
+
+      <!-- 我的曲谱：查看已保存的 PDF -->
+      <div id="score-view" class="hidden">
+        <div class="video-head">
+          <img id="sv-thumb" alt="">
+          <div>
+            <h2 id="sv-title"></h2>
+            <p class="muted" id="sv-info"></p>
+          </div>
+        </div>
+        <div class="score-actions">
+          <a id="sv-open" class="btn ghost" target="_blank" rel="noopener">新窗口打开（可打印）</a>
+          <a id="sv-download" class="btn ghost">下载 PDF</a>
+          <button id="sv-video" class="ghost">打开对应视频</button>
+          <button id="sv-delete" class="ghost">删除曲谱</button>
+        </div>
+        <iframe id="sv-frame" class="pdf-frame" title="曲谱"></iframe>
+      </div>
+
+      <div id="detail" class="hidden">
+        <div class="video-head">
+          <img id="d-thumb" alt="">
+          <div>
+            <h2 id="d-title"></h2>
+            <p class="muted"><span id="d-duration"></span> · <a id="d-link" target="_blank" rel="noopener">在 YouTube 打开</a></p>
+          </div>
+        </div>
+
+        <div id="job" class="job hidden"></div>
+
+        <!-- 步骤 1 -->
+        <div class="step" id="step-download">
+          <div class="step-title"><span class="num">1</span>下载视频<span class="badge" id="s1-badge"></span></div>
+          <div class="step-body">
+            <p id="s1-info" class="muted"></p>
+            <video id="player" class="player hidden" controls preload="metadata"></video>
+            <button id="btn-download">下载</button>
+            <button id="btn-delete-video" class="ghost hidden" title="谱面图片和 PDF 会保留">删除视频文件</button>
+          </div>
+        </div>
+
+        <!-- 步骤 2 -->
+        <div class="step" id="step-extract">
+          <div class="step-title"><span class="num">2</span>提取谱面<span class="badge" id="s2-badge"></span></div>
+          <div class="step-body">
+            <p id="s2-info" class="muted"></p>
+            <div id="audio-box" class="audio-box hidden">
+              <div class="audio-head">
+                <b>试听定位</b>
+                <span class="muted">点击波形定位到该时间点（不会自动播放）；开始/结束留空时自动识别。</span>
+              </div>
+              <audio id="audio" controls preload="metadata"></audio>
+              <div id="wave" class="wave" title="点击定位">
+                <img id="wave-img" alt="">
+                <div id="wave-last" class="wave-last hidden" title="上次提取的时间段"></div>
+                <div id="wave-sel" class="wave-sel hidden"></div>
+                <div id="wave-cursor" class="wave-cursor"></div>
+                <span id="wave-msg" class="wave-msg"></span>
+              </div>
+              <div class="time-row">
+                <label>开始 <input id="p-start" placeholder="自动"></label>
+                <button id="btn-set-start" class="small ghost">设为当前位置</button>
+                <label>结束 <input id="p-end" placeholder="自动"></label>
+                <button id="btn-set-end" class="small ghost">设为当前位置</button>
+                <button id="btn-clear-range" class="small ghost">清空（自动识别）</button>
+                <span class="muted">当前 <b id="cur-time">00:00.0</b></span>
+              </div>
+            </div>
+            <p id="audio-missing" class="muted hidden">这个视频文件没有音频（早先版本只下载画面），删除视频文件后重新下载即可试听。</p>
+            <details>
+              <summary>高级参数（一般不用改）</summary>
+              <div class="grid">
+                <label>每秒抽帧数<input id="p-fps" type="number" step="0.5" min="0.5" max="10" value="2"></label>
+                <label>去重阈值<input id="p-threshold" type="number" min="0" max="40" value="6"></label>
+                <label class="wide">手动裁切（ffmpeg crop，留空为自动识别）<input id="p-crop" placeholder="例：iw:ih*0.45:0:ih*0.55"></label>
+              </div>
+            </details>
+            <button id="btn-extract">提取</button>
+          </div>
+        </div>
+
+        <!-- 步骤 3 -->
+        <div class="step" id="step-sheets">
+          <div class="step-title"><span class="num">3</span>检查谱面<span class="badge" id="s3-badge"></span></div>
+          <div class="step-body">
+            <div class="sheet-tools">
+              <span id="s3-info" class="muted"></span>
+              <button id="btn-all" class="small ghost">全选</button>
+              <button id="btn-none" class="small ghost">全不选</button>
+            </div>
+            <div id="sheets" class="sheets"></div>
+          </div>
+        </div>
+
+        <!-- 步骤 4 -->
+        <div class="step" id="step-pdf">
+          <div class="step-title"><span class="num">4</span>生成可打印 PDF<span class="badge" id="s4-badge"></span></div>
+          <div class="step-body">
+            <div class="grid">
+              <label class="wide">标题<input id="o-title"></label>
+              <label class="check"><input id="o-clean" type="checkbox" checked>清除蓝/绿高亮，转为黑白</label>
+              <label class="check"><input id="o-landscape" type="checkbox">A4 横向</label>
+              <label>上边距 mm<input id="o-mt" type="number" min="0" max="80" value="15"></label>
+              <label>下边距 mm<input id="o-mb" type="number" min="0" max="80" value="10"></label>
+              <label>左右边距 mm<input id="o-m" type="number" min="0" max="50" value="12"></label>
+              <label>行间距 mm<input id="o-gap" type="number" min="0" max="50" value="6"></label>
+              <label>每页行数<input id="o-per" type="number" min="0" max="20" value="0" title="0 表示自动排满"></label>
+              <label>DPI<input id="o-dpi" type="number" min="72" max="400" value="200"></label>
+            </div>
+            <button id="btn-pdf">生成 PDF</button>
+            <span id="pdf-links" class="hidden">
+              <button id="btn-save-score">保存到我的曲谱</button>
+              <a id="pdf-open" class="btn ghost" target="_blank" rel="noopener">新窗口打开（可打印）</a>
+              <a id="pdf-download" class="btn ghost">下载 PDF</a>
+            </span>
+            <span id="score-status" class="muted hidden"></span>
+            <iframe id="pdf-frame" class="pdf-frame hidden" title="PDF 预览"></iframe>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

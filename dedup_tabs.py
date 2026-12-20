@@ -302,25 +302,18 @@ def check_potential_gaps(
 
 def clean_highlight_bar(img: Image.Image) -> Image.Image:
     """去掉 PDF 谱面中的半透明蓝色/绿色播放竖条，并将高亮音符/数字还原为深灰/纯黑。"""
-    rgb = img.convert("RGB")
-    pixels = rgb.load()
-    w, h = rgb.size
+    import numpy as np
 
-    for y in range(h):
-        for x in range(w):
-            r, g, b = pixels[x, y]
-            if (b > 175 and (b - r) > 10) or (g > 180 and (g - r) > 12):
-                pixels[x, y] = (255, 255, 255)
-                continue
-            gray = int(0.299 * r + 0.587 * g + 0.114 * b)
-            if gray > 210:
-                pixels[x, y] = (255, 255, 255)
-            elif (b - r) > 20 or (g - r) > 20:
-                pixels[x, y] = (0, 0, 0)
-            else:
-                pixels[x, y] = (gray, gray, gray)
+    arr = np.asarray(img.convert("RGB"), dtype=np.int16)
+    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
+    gray = (0.299 * r + 0.587 * g + 0.114 * b).astype(np.int16)
 
-    return rgb
+    out = np.repeat(gray[..., None], 3, axis=2)
+    # 规则与原逐像素版本一致，按优先级从低到高依次覆盖
+    out[((b - r) > 20) | ((g - r) > 20)] = 0  # 高亮音符/数字 → 纯黑
+    out[gray > 210] = 255  # 接近白色 → 纯白
+    out[((b > 175) & ((b - r) > 10)) | ((g > 180) & ((g - r) > 12))] = 255  # 浅蓝/浅绿竖条 → 白
+    return Image.fromarray(out.astype(np.uint8), "RGB")
 
 
 def _mm_to_px(mm: float, dpi: float) -> int:
@@ -581,8 +574,8 @@ def main() -> None:
     parser.add_argument(
         "--drop-first",
         type=int,
-        default=1,
-        help="优先移除去重后的前 N 行乐谱（默认 1，用于剔除开头被手遮挡的第一行）",
+        default=0,
+        help="优先移除去重后的前 N 行乐谱（默认 0；旧版手动裁切时第一行常被指法图遮挡，可设为 1）",
     )
     parser.add_argument("--check-measures", action="store_true", help="启用左上角小节号 OCR 校验（需 tesseract）")
     parser.add_argument(
