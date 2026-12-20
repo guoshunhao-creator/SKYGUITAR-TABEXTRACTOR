@@ -69,7 +69,7 @@ if ! PY="$(find_python)"; then
   brew install python@3.12
   PY="$(find_python)" || die "安装 Python 后仍找不到 3.10 以上版本。"
 fi
-echo "使用 Python：$PY（$("$PY" --version 2>&1)）"
+echo "使用 Python：${PY}（$("$PY" --version 2>&1)）"
 
 if ! command -v ffmpeg >/dev/null 2>&1; then
   say "安装 ffmpeg（视频抽帧、音频波形需要，首次安装可能要几分钟）"

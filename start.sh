@@ -45,7 +45,7 @@ LOG_FILE="$DATA/server.log"
 if [ -f "$PID_FILE" ]; then
   OLD="$(cat "$PID_FILE" 2>/dev/null || true)"
   if [ -n "$OLD" ] && kill -0 "$OLD" 2>/dev/null && ps -p "$OLD" -o command= | grep -q "webapp.server"; then
-    echo "服务已在运行（进程号 $OLD）。如需重启，先执行 ./stop.sh"
+    echo "服务已在运行（进程号 ${OLD}）。如需重启，先执行 ./stop.sh"
     grep -h "打开浏览器访问" "$LOG_FILE" 2>/dev/null | tail -1 || true
     exit 0
   fi
@@ -62,7 +62,7 @@ fi
 
 # 后台运行：脱离终端，日志追加到 server.log
 echo "===== $(date '+%Y-%m-%d %H:%M:%S') 启动 =====" >> "$LOG_FILE"
-START_LINE=$(wc -l < "$LOG_FILE")  # 只看本次启动之后写入的日志
+START_LINE=$(( $(wc -l < "$LOG_FILE") ))  # 只看本次启动之后写入的日志（$(( )) 去掉 macOS wc 输出的前导空格）
 new_log() { tail -n +"$START_LINE" "$LOG_FILE"; }
 PYTHONUNBUFFERED=1 nohup "${CMD[@]}" >> "$LOG_FILE" 2>&1 < /dev/null &
 PID=$!
@@ -88,6 +88,6 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     break
   fi
 done
-echo "已在后台启动（进程号 $PID）"
+echo "已在后台启动（进程号 ${PID}）"
 new_log | grep -h "打开浏览器访问" | tail -1 || true
 echo "日志：$LOG_FILE    停止：./stop.sh"

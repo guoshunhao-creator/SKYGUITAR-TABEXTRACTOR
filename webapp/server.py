@@ -235,8 +235,33 @@ def clean_title(title: str) -> str:
     return t.strip() or title.strip()
 
 
+def _find_exe(name: str) -> str | None:
+    """在 PATH 和 Homebrew 常见目录中找可执行文件（从 Finder 启动时 PATH 可能不全）。"""
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in ("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".deno" / "bin")):
+        p = Path(d) / name
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+def _js_runtimes() -> dict[str, dict]:
+    """yt-dlp 解析 YouTube 需要 JavaScript 运行环境：有 deno 用 deno，也允许用 node。"""
+    rt: dict[str, dict] = {}
+    for name in ("deno", "node"):
+        exe = _find_exe(name)
+        if exe:
+            rt[name] = {"path": exe}
+    return rt
+
+
 def _ydl_opts(**extra: Any) -> dict:
     opts: dict[str, Any] = {"quiet": True, "no_warnings": True, "noprogress": True}
+    runtimes = _js_runtimes()
+    if runtimes:
+        opts["js_runtimes"] = runtimes
     # 命令行 --cookies-from-browser 优先，其次是网页设置
     browser = SETTINGS.get("cookies_from_browser") or _user_settings().get("cookies_browser")
     if browser:

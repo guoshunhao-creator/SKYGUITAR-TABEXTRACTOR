@@ -33,7 +33,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 if [ -n "${ALIVE:-}" ]; then
   for P in $ALIVE; do kill -9 "$P" 2>/dev/null || true; done
-  echo "已强制停止（进程号$ALIVE）"
+  echo "已强制停止（进程号 ${ALIVE}）"
 else
   echo "已停止（进程号 $(echo $PIDS)）"
 fi
