@@ -27,6 +27,7 @@ Extract guitar tabs (TAB + standard notation) from scrolling/playing videos (loc
 ```text
 GuitarTabExtract/
 ├── tab_snap.py          # Step 1: download/load video, auto-detect panel, extract, dedup, PDF export
+├── pdf_enhance.py       # Screenshot score PDF enhancement (remove colour boxes, upscale, sharpen, binarize)
 ├── panel_detect.py      # Automatic score-panel detection (position, time range, overlay box)
 ├── dedup_tabs.py        # Step 2: PDF/dir dedup, OCR check, highlight cleanup, title, A4 layout
 ├── webapp/              # Web UI (FastAPI backend + static frontend)
@@ -34,7 +35,11 @@ GuitarTabExtract/
 ├── savedScores/        # PDFs saved in "My Scores" (ignored in Git)
 ├── library/             # Web UI data: channel list, extracted rows, PDFs (ignored in Git)
 ├── requirements.txt     # Python dependencies
-├── setup.sh             # One-click local setup script (macOS / Linux)
+├── install.sh           # One-click installer (macOS only): Homebrew/Python/ffmpeg, clone, setup
+├── setup.sh             # Set up .venv and dependencies in a cloned project (macOS only)
+├── start.sh             # One-click start (macOS only): foreground by default, -b for background
+├── stop.sh              # One-click stop (macOS only): stops foreground or background servers
+├── start.command        # Double-click in Finder to start (runs start.sh in the foreground)
 ├── README.md            # English documentation (default)
 ├── README.zh-CN.md      # Simplified Chinese documentation
 ├── mp4/                 # Local source videos (ignored in Git)
@@ -60,22 +65,36 @@ yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" \
 
 Downloading to `mp4/` first and passing the local file to `tab_snap.py` is recommended when re-tuning `--crop`, `--start`, or `--fps`, or when dealing with auth/rate limits.
 
-## 🚀 Automatic & Manual Local Setup
+## 🚀 Installation (macOS only for now)
 
-### System Requirements
-- **Python 3.10+**
-- **ffmpeg** (required for video frame extraction)
-- **tesseract** (optional, only required for `--check-measures`)
+> ⚠️ The one-click installer `install.sh`, the setup script `setup.sh` and the start/stop scripts `start.sh`, `stop.sh`, `start.command` **currently support macOS only** (Apple Silicon / Intel). Linux and Windows are untested; see “Manual Setup” below if you want to try.
 
-### Automatic Setup (macOS / Linux)
-Run the included `setup.sh` script to check/install `ffmpeg`, create `.venv`, install `requirements.txt`, and create `mp4/` and `pdf/`:
+### One-click install (recommended)
+Open Terminal and paste:
 
 ```bash
-chmod +x setup.sh
-./setup.sh
+curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | bash
 ```
 
-### Manual Setup (including Windows)
+The script will:
+1. Check/install the Xcode Command Line Tools (for `git`) and [Homebrew](https://brew.sh) (first install asks for your login password);
+2. Install **Python 3.10+** and **ffmpeg** via Homebrew;
+3. Clone the project into `~/GuitarTabExtract` (or update it if it already exists);
+4. Create `.venv` and install `requirements.txt`.
+
+Then open `~/GuitarTabExtract` in Finder and **double-click `start.command`** — the server starts and your browser opens automatically. Or use `start.sh` / `stop.sh` in Terminal (see “Web UI”). To upgrade later, just run the install command again; your videos, scores and settings are kept.
+
+Optional: set `GTE_DIR` to choose the install folder, e.g. `curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_DIR=~/Apps/GuitarTab bash`.
+
+### Already cloned (macOS)
+Run `./setup.sh` in the project folder: checks/installs `ffmpeg`, creates `.venv`, installs dependencies and creates `mp4/` and `pdf/`.
+
+### System Requirements
+- **Python 3.10+** (the Python bundled with macOS is too old; the installer gets a newer one from Homebrew)
+- **ffmpeg** (required for frame extraction and waveforms)
+- **tesseract** (optional, only for `--check-measures`: `brew install tesseract`)
+
+### Manual Setup (other systems, untested)
 
 ```bash
 # 1. Create and activate virtual environment
@@ -98,14 +117,19 @@ mkdir -p mp4 pdf
 ## 🌐 Web UI (recommended)
 
 ```bash
-.venv/bin/python -m webapp.server
-# open http://127.0.0.1:8765
+./start.sh                  # foreground: logs in the terminal, Ctrl+C to stop (same as double-clicking start.command)
+./start.sh -b               # background: keeps running after the terminal closes, logs to library/server.log
+./start.sh -b --port 9000   # other options are passed to the server; --no-open skips opening the browser
+./stop.sh                   # stop the server (foreground or background)
 ```
+
+The browser opens automatically (default http://127.0.0.1:8765). Running `start.sh` again while the server is up does nothing; the PID is kept in `library/server.pid`.
 
 1. Click **Refresh channel list** (top left) to load all SKY GUITAR videos (cached in `library/channel.json`), then filter by title.
 2. Select a video and click through: **Download** → **Extract** → click rows to exclude them → **Generate PDF**. After downloading you can play the video in the page; before extracting, click the audio waveform to place the cursor (it does not start playback; use the player to listen) and use "set to current position" for start/end (leave empty for auto-detection).
 3. Preview the PDF in the page, or open it in a new window to print or download; click **Save to My Scores** to keep it in `savedScores/`.
-4. The sidebar has three tabs: **Channel** (all channel videos), **My Videos** (downloaded videos) and **My Scores** (saved PDFs: view, print, download, delete).
+4. Switch to **PDF Enhance** (top bar): pick a blurry score PDF → preview and select pages → extract → preview the result (removes blue boxes/highlights and grey background, upscales to 300 DPI, sharpens, binarizes) → generate the PDF → save it to My Scores. CLI: `.venv/bin/python pdf_enhance.py "pdf/xxx.pdf" --pages 3-5 -o pdf/clear.pdf`.
+5. The sidebar has three tabs: **Channel** (all channel videos), **My Videos** (downloaded videos) and **My Scores** (saved PDFs: view, print, download, delete).
 
 The gear icon (top right) opens **Settings**: download resolution (highest / 1080p / 720p (default) / 480p), the video folder, the score folder (changing a folder only affects files saved afterwards; existing files keep working) the web port (takes effect after a restart; `--port` on the command line wins) and browser cookies for downloads (off by default; enable only when YouTube asks you to sign in), stored in `library/settings.json`.
 

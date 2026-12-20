@@ -601,10 +601,18 @@ async function showScore(id) {
   $("#sv-open").href = `/api/scores/${id}/pdf?v=${v}`;
   $("#sv-download").href = `/api/scores/${id}/pdf?download=true&v=${v}`;
   $("#sv-frame").src = `/api/scores/${id}/pdf?v=${v}`;
+  $("#sv-video").textContent = id.startsWith("pdf_") ? "回到清晰化工具" : "打开对应视频";
   renderList();
 }
 
-$("#sv-video").addEventListener("click", () => { if (state.currentScore) selectVideo(state.currentScore); });
+$("#sv-video").addEventListener("click", async () => {
+  const id = state.currentScore;
+  if (!id) return;
+  if (!id.startsWith("pdf_")) return selectVideo(id);
+  // 来自 PDF 清晰化工具：切换到工具页并打开对应的处理记录
+  document.querySelector('.mode[data-mode="enhance"]').click();
+  try { await openEnhance(id.slice(4)); } catch (err) { alert("处理记录已删除，只保留了保存的曲谱。"); }
+});
 $("#sv-delete").addEventListener("click", async () => {
   const id = state.currentScore;
   if (!id || !confirm("删除这份曲谱？PDF 文件也会被删除（视频和提取的谱面不受影响）。")) return;

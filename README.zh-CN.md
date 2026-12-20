@@ -27,6 +27,7 @@
 ```text
 GuitarTabExtract/
 ├── tab_snap.py          # 第一步：视频读取/下载、自动识别谱面、抽帧、去重导出 PDF
+├── pdf_enhance.py       # 截屏乐谱 PDF 清晰化（去色块、放大、锐化、二值化）
 ├── panel_detect.py      # 乐谱面板自动识别（位置、出现时间、红框指法图）
 ├── dedup_tabs.py        # 第二步：PDF/目录二次去重、OCR 校验、清高亮、标题与 A4 排版
 ├── webapp/              # 网页界面（FastAPI 后端 + 静态前端）
@@ -34,7 +35,11 @@ GuitarTabExtract/
 ├── savedScores/        # “我的曲谱”中保存的 PDF（已加入 .gitignore）
 ├── library/             # 网页界面的数据目录：频道列表、谱面与 PDF（已加入 .gitignore）
 ├── requirements.txt     # Python 依赖清单
-├── setup.sh             # 一键自动配置本地环境脚本（macOS / Linux）
+├── install.sh           # 一键安装脚本（仅 macOS）：装 Homebrew/Python/ffmpeg、下载项目、配置环境
+├── setup.sh             # 在已下载的项目里配置 .venv 与依赖（仅 macOS）
+├── start.sh             # 一键启动（仅 macOS）：默认前台运行，-b 后台运行
+├── stop.sh              # 一键停止（仅 macOS）：前台、后台启动的服务都能停止
+├── start.command        # 访达中双击启动（调用 start.sh，前台运行）
 ├── README.md            # 英文说明文档（GitHub 默认入口）
 ├── README.zh-CN.md      # 简体中文说明文档
 ├── mp4/                 # 本地源视频目录（建议加入 .gitignore）
@@ -60,22 +65,36 @@ yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" \
 
 需要反复调试 `--crop`、`--start`、`--fps`，或遇到网络/鉴权限制时，先用 `yt-dlp` 落盘到 `mp4/` 再传本地路径给 `tab_snap.py` 最稳妥。
 
-## 🚀 自动与手动配置本地环境
+## 🚀 安装（目前只支持 macOS）
 
-### 系统依赖
-- **Python 3.10+**
-- **ffmpeg**（视频抽帧必需）
-- **tesseract**（可选，仅启用 `--check-measures` 时需要）
+> ⚠️ 一键安装脚本 `install.sh`、环境配置脚本 `setup.sh`、启动/停止脚本 `start.sh`、`stop.sh`、`start.command` **目前只支持 macOS**（Apple Silicon / Intel）。Linux、Windows 尚未测试，可参考下方“手动配置”自行尝试。
 
-### 一键自动配置（macOS / Linux）
-运行仓库自带的 `setup.sh`，会自动检测/安装 `ffmpeg`、创建 `.venv`、安装 `requirements.txt` 并建好 `mp4/` 与 `pdf/` 目录：
+### 一键安装（推荐）
+打开“终端”，粘贴执行：
 
 ```bash
-chmod +x setup.sh
-./setup.sh
+curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | bash
 ```
 
-### 手动配置（含 Windows）
+脚本会自动完成：
+1. 检查/安装 Xcode 命令行工具（提供 `git`）和 [Homebrew](https://brew.sh)（首次安装需要输入本机登录密码）；
+2. 用 Homebrew 安装 **Python 3.10+** 和 **ffmpeg**；
+3. 把项目下载到 `~/GuitarTabExtract`（已存在则更新到最新版）；
+4. 创建 `.venv` 并安装 `requirements.txt` 中的依赖。
+
+安装完成后，在访达中打开 `~/GuitarTabExtract`，**双击 `start.command`** 即可启动并自动打开浏览器；或在终端用 `start.sh` / `stop.sh` 启动和停止（见“网页界面”一节）。以后想升级，再执行一次上面的安装命令即可，已有的视频、曲谱和设置不会受影响。
+
+可选：`GTE_DIR=~/Apps/GuitarTab` 指定安装目录，例如 `curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_DIR=~/Apps/GuitarTab bash`。
+
+### 已下载项目时（macOS）
+在项目目录里执行 `./setup.sh`：检查/安装 `ffmpeg`、创建 `.venv`、安装依赖并建好 `mp4/`、`pdf/` 目录。
+
+### 系统依赖
+- **Python 3.10+**（macOS 自带的 Python 版本太旧，一键安装会用 Homebrew 装新版）
+- **ffmpeg**（视频抽帧、音频波形必需）
+- **tesseract**（可选，仅启用 `--check-measures` 时需要：`brew install tesseract`）
+
+### 手动配置（其他系统，未经测试）
 
 ```bash
 # 1. 创建并激活虚拟环境
@@ -98,14 +117,19 @@ mkdir -p mp4 pdf
 ## 🌐 网页界面（推荐）
 
 ```bash
-.venv/bin/python -m webapp.server
-# 浏览器打开 http://127.0.0.1:8765
+./start.sh                  # 前台运行：日志显示在终端，Ctrl+C 停止（访达中双击 start.command 效果相同）
+./start.sh -b               # 后台运行：关掉终端也继续运行，日志写入 library/server.log
+./start.sh -b --port 9000   # 其他参数原样传给服务；--no-open 不自动打开浏览器
+./stop.sh                   # 一键停止（前台、后台启动的都能停）
 ```
+
+启动后会自动打开浏览器（默认 http://127.0.0.1:8765）。服务已在运行时再次执行 `start.sh` 不会重复启动；进程号记录在 `library/server.pid`。
 
 1. 点左上角 **刷新频道列表**，读取 SKY GUITAR 频道的全部曲目（之后会缓存在 `library/channel.json`），在搜索框输入曲名筛选。
 2. 选中曲目后依次点击：**下载** → **提取** → 在“检查谱面”里点击排除不需要的行 → **生成 PDF**。下载完成后可直接播放视频；提取前在音频波形上点击定位到某个时间点（不会自动播放，可用播放器试听），用“设为当前位置”确定开始/结束时间（留空则自动识别）。
 3. 生成后可在页面内预览，或“新窗口打开”后直接打印、下载；点 **保存到我的曲谱** 把 PDF 存到项目下的 `savedScores/`。
-4. 左侧三个标签页：**频道曲目**（频道全部视频）、**我的视频**（已下载的视频）、**我的曲谱**（已保存的 PDF，可查看、打印、下载、删除）。
+4. 顶部切换到 **PDF 清晰化**：选择本地的模糊乐谱 PDF → 预览并选择页面 → 提取 → 预览清晰化效果（去蓝色方块/高亮与灰底、放大到 300 DPI、锐化、二值化）→ 生成 PDF → 保存到“我的曲谱”。命令行版：`.venv/bin/python pdf_enhance.py "pdf/xxx.pdf" --pages 3-5 -o pdf/clear.pdf`。
+5. 左侧三个标签页：**频道曲目**（频道全部视频）、**我的视频**（已下载的视频）、**我的曲谱**（已保存的 PDF，可查看、打印、下载、删除）。
 
 右上角齿轮图标打开**设置**：下载分辨率（尽可能高 / 1080p / 720p（默认）/ 480p）、视频保存目录、曲谱保存目录（改目录只影响之后新保存的文件，已有文件照常可用）、网页端口号（重启服务后生效；命令行 `--port` 优先）和下载时使用的浏览器 cookies（默认不使用，仅在 YouTube 要求登录验证时启用），保存在 `library/settings.json`。
 

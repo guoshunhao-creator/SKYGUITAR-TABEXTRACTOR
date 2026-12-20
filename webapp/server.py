@@ -24,8 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -35,6 +35,7 @@ if str(ROOT) not in sys.path:
 
 import dedup_tabs  # noqa: E402
 import panel_detect  # noqa: E402
+import pdf_enhance  # noqa: E402
 import tab_snap  # noqa: E402
 
 # 数据目录，可用环境变量 GTE_LIBRARY 改到其他位置
@@ -48,6 +49,9 @@ STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_CHANNEL = "https://www.youtube.com/@SkyGuitar/videos"
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 SHEET_RE = re.compile(r"^sheet_\d{5}\.png$")
+# “我的曲谱”的 ID：视频 ID，或 PDF 清晰化工具产生的 pdf_<12 位十六进制>
+SCORE_ID_RE = re.compile(r"^(?:[A-Za-z0-9_-]{11}|pdf_[0-9a-f]{12})$")
+ENHANCE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 
 SETTINGS: dict[str, Any] = {"cookies_from_browser": None, "running_port": None}
 
@@ -897,6 +901,12 @@ def get_pdf(video_id: str, download: bool = False) -> FileResponse:
 _score_lock = threading.Lock()
 
 
+def _check_score_id(score_id: str) -> str:
+    if not SCORE_ID_RE.match(score_id):
+        raise HTTPException(400, "无效的曲谱 ID")
+    return score_id
+
+
 def _scores_file() -> Path:
     return LIBRARY / "scores.json"
 
@@ -930,6 +940,39 @@ class SaveScoreBody(BaseModel):
     title: str | None = None
 
 
+def _store_score(score_id: str, src: Path, title: str, extra: dict) -> dict:
+    """把 PDF 保存到“我的曲谱”：每个 ID 保留一份，再次保存覆盖；与其他曲谱重名时文件名加 ID。"""
+    score_dir = _score_root()
+    score_dir.mkdir(parents=True, exist_ok=True)
+    old = _find_score(score_id)
+    base = _safe_filename(title)
+    target = score_dir / f"{base}.pdf"
+    if target.exists() and not (old and Path(old["path"]) == target):
+        target = score_dir / f"{base} [{score_id}].pdf"
+    tmp = target.with_name(target.name + ".tmp")
+    shutil.copyfile(src, tmp)
+    tmp.replace(target)
+    if old and Path(old["path"]) != target:
+        Path(old["path"]).unlink(missing_ok=True)  # 标题或目录变了：删掉旧文件
+    try:
+        from pypdf import PdfReader
+
+        pages = len(PdfReader(str(target)).pages)
+    except Exception:  # noqa: BLE001 — 页数只用于显示
+        pages = None
+    entry = {
+        "title": title,
+        **extra,
+        "file": target.name,
+        "path": str(target),
+        "pages": pages,
+        "size": target.stat().st_size,
+        "saved_at": time.time(),
+    }
+    _update_scores(score_id, entry)
+    return {"id": score_id, **entry}
+
+
 @app.post("/api/videos/{video_id}/save-score")
 def save_score(video_id: str, body: SaveScoreBody) -> dict:
     src = _video_dir(video_id) / "output.pdf"
@@ -939,36 +982,12 @@ def save_score(video_id: str, body: SaveScoreBody) -> dict:
     title = (body.title or "").strip() or (meta.get("pdf_info") or {}).get("params", {}).get("title") or clean_title(
         meta.get("title") or video_id
     )
-    score_dir = _score_root()
-    score_dir.mkdir(parents=True, exist_ok=True)
-    old = _find_score(video_id)
-    base = _safe_filename(title)
-    target = score_dir / f"{base}.pdf"
-    if target.exists() and not (old and Path(old["path"]) == target):
-        target = score_dir / f"{base} [{video_id}].pdf"  # 与其他曲谱重名
-    tmp = target.with_name(target.name + ".tmp")
-    shutil.copyfile(src, tmp)
-    tmp.replace(target)
-    if old and Path(old["path"]) != target:
-        Path(old["path"]).unlink(missing_ok=True)  # 标题改了：删掉旧文件
-    try:
-        from pypdf import PdfReader
-
-        pages = len(PdfReader(str(target)).pages)
-    except Exception:  # noqa: BLE001 — 页数只用于显示
-        pages = None
-    entry = {
-        "title": title,
+    extra = {
+        "source": "video",
         "video_title": meta.get("title"),
         "thumbnail": meta.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg",
-        "file": target.name,
-        "path": str(target),
-        "pages": pages,
-        "size": target.stat().st_size,
-        "saved_at": time.time(),
     }
-    _update_scores(video_id, entry)
-    return {"id": video_id, **entry}
+    return _store_score(video_id, src, title, extra)
 
 
 @app.get("/api/scores")
@@ -980,7 +999,7 @@ def list_scores() -> dict:
 
 @app.get("/api/scores/{video_id}/pdf")
 def get_score_pdf(video_id: str, download: bool = False) -> FileResponse:
-    _check_id(video_id)
+    _check_score_id(video_id)
     score = _find_score(video_id)
     if not score:
         raise HTTPException(404, "曲谱不存在")
@@ -995,12 +1014,228 @@ def get_score_pdf(video_id: str, download: bool = False) -> FileResponse:
 
 @app.delete("/api/scores/{video_id}")
 def delete_score(video_id: str) -> dict:
-    _check_id(video_id)
+    _check_score_id(video_id)
     score = _find_score(video_id)
     if score:
         Path(score["path"]).unlink(missing_ok=True)
     _update_scores(video_id, None)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- PDF 清晰化工具
+# 每次上传一个工作目录 library/enhance/<12 位 ID>/：source.pdf（原文件）、extract.pdf（选中页面）、
+# result.pdf（清晰化结果）、thumbs/（缩略图缓存）、meta.json。
+
+MAX_UPLOAD = 300 * 1024 * 1024
+
+
+def _enh_dir(eid: str) -> Path:
+    if not ENHANCE_ID_RE.match(eid):
+        raise HTTPException(400, "无效的任务 ID")
+    d = LIBRARY / "enhance" / eid
+    if not (d / "source.pdf").exists():
+        raise HTTPException(404, "文件不存在，请重新选择 PDF")
+    return d
+
+
+def _enh_meta(eid: str) -> dict:
+    return _read_json(_enh_dir(eid) / "meta.json", {})
+
+
+def _enh_view(eid: str) -> dict:
+    d = _enh_dir(eid)
+    meta = _enh_meta(eid)
+    return {
+        "id": eid,
+        **meta,
+        "extracted": (d / "extract.pdf").exists(),
+        "result": (d / "result.pdf").exists(),
+        "score": _find_score(f"pdf_{eid}"),
+        "job": _job_view(f"enh_{eid}"),
+    }
+
+
+@app.post("/api/enhance/upload")
+async def enhance_upload(request: Request, name: str = "score.pdf") -> dict:
+    """上传 PDF（请求体就是文件内容），返回任务 ID 和页数。"""
+    import uuid
+
+    data = await request.body()
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(400, "文件太大（超过 300 MB）")
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(400, "不是 PDF 文件")
+    eid = uuid.uuid4().hex[:12]
+    d = LIBRARY / "enhance" / eid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "source.pdf").write_bytes(data)
+    try:
+        pages = pdf_enhance.page_count(d / "source.pdf")
+    except Exception as exc:  # noqa: BLE001
+        shutil.rmtree(d, ignore_errors=True)
+        raise HTTPException(400, f"无法读取这个 PDF：{exc}") from exc
+    name = Path(name).name or "score.pdf"
+    _write_json(d / "meta.json", {"name": name, "pages": pages, "uploaded_at": time.time()})
+    return _enh_view(eid)
+
+
+@app.get("/api/enhance")
+def enhance_list() -> list[dict]:
+    """最近上传过的 PDF（可重新打开继续处理）。"""
+    root = LIBRARY / "enhance"
+    out = []
+    if root.is_dir():
+        for d in root.iterdir():
+            if ENHANCE_ID_RE.match(d.name) and (d / "source.pdf").exists():
+                out.append({"id": d.name, **_read_json(d / "meta.json", {})})
+    out.sort(key=lambda m: m.get("uploaded_at") or 0, reverse=True)
+    return out[:30]
+
+
+@app.get("/api/enhance/{eid}")
+def enhance_get(eid: str) -> dict:
+    return _enh_view(eid)
+
+
+@app.delete("/api/enhance/{eid}")
+def enhance_delete(eid: str) -> dict:
+    """删除工作目录（已保存到“我的曲谱”的文件不受影响）。"""
+    shutil.rmtree(_enh_dir(eid), ignore_errors=True)
+    return {"ok": True}
+
+
+def _png(img) -> Response:
+    import io
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=False)
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/enhance/{eid}/thumb/{page}")
+def enhance_thumb(eid: str, page: int, w: int = 240, src: str = "source") -> FileResponse:
+    """页面缩略图（page 从 1 开始）；src=source 原文件，src=extract 提取后的文件，src=result 处理结果。"""
+    d = _enh_dir(eid)
+    if src not in {"source", "extract", "result"}:
+        raise HTTPException(400, "无效的来源")
+    pdf = d / f"{src}.pdf"
+    if not pdf.exists():
+        raise HTTPException(404, "文件不存在")
+    w = max(60, min(2400, w))
+    cache = d / "thumbs" / f"{src}_{page}_{w}_{int(pdf.stat().st_mtime)}.png"
+    if not cache.exists():
+        total = pdf_enhance.page_count(pdf)
+        if not 1 <= page <= total:
+            raise HTTPException(404, "页码超出范围")
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        pdf_enhance.render_page(pdf, page - 1, w).save(cache, format="PNG")
+    return FileResponse(cache, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+class ExtractPagesBody(BaseModel):
+    pages: str
+
+
+@app.post("/api/enhance/{eid}/extract")
+def enhance_extract(eid: str, body: ExtractPagesBody) -> dict:
+    d = _enh_dir(eid)
+    meta = _enh_meta(eid)
+    try:
+        pages = pdf_enhance.parse_pages(body.pages, meta.get("pages") or pdf_enhance.page_count(d / "source.pdf"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    pdf_enhance.extract_pages(d / "source.pdf", pages, d / "extract.pdf")
+    (d / "result.pdf").unlink(missing_ok=True)
+    meta.update({"selected": [p + 1 for p in pages], "selected_text": body.pages, "extracted_at": time.time()})
+    _write_json(d / "meta.json", meta)
+    return _enh_view(eid)
+
+
+class EnhanceOptions(BaseModel):
+    dpi: int = Field(300, ge=100, le=600)
+    remove_color: bool = True
+    strength: int = Field(0, ge=-40, le=40)
+
+
+@app.get("/api/enhance/{eid}/preview/{page}")
+def enhance_preview(eid: str, page: int, dpi: int = 300, remove_color: bool = True, strength: int = 0, w: int = 1400):
+    """预览提取后第 page 页（从 1 开始）的清晰化效果，返回宽度为 w 的 PNG。"""
+    d = _enh_dir(eid)
+    pdf = d / "extract.pdf"
+    if not pdf.exists():
+        raise HTTPException(400, "请先提取页面")
+    total = pdf_enhance.page_count(pdf)
+    if not 1 <= page <= total:
+        raise HTTPException(404, "页码超出范围")
+    opts = EnhanceOptions(dpi=dpi, remove_color=remove_color, strength=strength)
+    size = pdf_enhance.page_size_pt(pdf, page - 1)
+    img = pdf_enhance.page_source_image(pdf, page - 1)
+    out = pdf_enhance.enhance_image(
+        img, target_width=int(size[0] / 72 * opts.dpi), remove_color=opts.remove_color, strength=opts.strength
+    )
+    w = max(200, min(4000, w))
+    if out.width > w:
+        from PIL import Image
+
+        out = out.resize((w, round(out.height * w / out.width)), Image.Resampling.LANCZOS)
+    return _png(out)
+
+
+def _do_enhance(eid: str, opts: dict, log, progress) -> None:
+    d = _enh_dir(eid)
+    src = d / "extract.pdf"
+    n = pdf_enhance.page_count(src)
+    log(f"正在清晰化 {n} 页（{opts['dpi']} DPI）……")
+    tmp = d / "result.tmp.pdf"
+    pdf_enhance.enhance_pdf(
+        src, tmp, dpi=opts["dpi"], remove_color=opts["remove_color"], strength=opts["strength"], progress=progress
+    )
+    tmp.replace(d / "result.pdf")
+    meta = _enh_meta(eid)
+    meta["enhance"] = {**opts, "at": time.time()}
+    _write_json(d / "meta.json", meta)
+    log(f"完成：{n} 页，{(d / 'result.pdf').stat().st_size / 1e6:.1f} MB")
+
+
+@app.post("/api/enhance/{eid}/run")
+def enhance_run(eid: str, body: EnhanceOptions) -> dict:
+    d = _enh_dir(eid)
+    if not (d / "extract.pdf").exists():
+        raise HTTPException(400, "请先提取页面")
+    _start_job(f"enh_{eid}", "enhance", _do_enhance, eid, body.model_dump())
+    return _enh_view(eid)
+
+
+@app.get("/api/enhance/{eid}/file/{kind}")
+def enhance_file(eid: str, kind: str, download: bool = False) -> FileResponse:
+    """下载/查看 extract（提取的页面）或 result（清晰化结果）。"""
+    d = _enh_dir(eid)
+    if kind not in {"extract", "result"}:
+        raise HTTPException(400, "无效的文件类型")
+    path = d / f"{kind}.pdf"
+    if not path.exists():
+        raise HTTPException(404, "文件不存在")
+    stem = Path(_enh_meta(eid).get("name") or "score").stem
+    filename = f"{stem}_{'提取' if kind == 'extract' else '清晰化'}.pdf"
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=filename,
+        content_disposition_type="attachment" if download else "inline",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.post("/api/enhance/{eid}/save")
+def enhance_save(eid: str, body: SaveScoreBody) -> dict:
+    d = _enh_dir(eid)
+    src = d / "result.pdf"
+    if not src.exists():
+        raise HTTPException(400, "请先生成清晰化 PDF")
+    meta = _enh_meta(eid)
+    title = (body.title or "").strip() or Path(meta.get("name") or "score").stem
+    extra = {"source": "pdf", "source_name": meta.get("name"), "thumbnail": f"/api/enhance/{eid}/thumb/1?w=320&src=result"}
+    return _store_score(f"pdf_{eid}", src, title, extra)
 
 
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
@@ -1012,6 +1247,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认只允许本机访问")
     parser.add_argument("--port", type=int, default=None, help=f"端口号；不指定时使用网页设置里的端口（默认 {DEFAULT_PORT}）")
     parser.add_argument("--cookies-from-browser", default=None, help="下载遇到 403/需要登录时使用，如 chrome、safari")
+    parser.add_argument("--open", action="store_true", help="启动后自动用默认浏览器打开页面")
     parser.add_argument("--video-dir", default=None, help="视频保存目录的缺省值（默认为项目下的 downloadedVideo/；网页设置中可修改）")
     args = parser.parse_args()
     SETTINGS["cookies_from_browser"] = args.cookies_from_browser
@@ -1027,6 +1263,11 @@ def main() -> None:
     port = args.port or _user_settings()["port"]
     SETTINGS["running_port"] = port
     print(f"打开浏览器访问：http://{args.host}:{port}")
+    if args.open:
+        import webbrowser
+
+        host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+        threading.Timer(1.5, webbrowser.open, (f"http://{host}:{port}",)).start()
     uvicorn.run(app, host=args.host, port=port, log_level="warning")
 
 

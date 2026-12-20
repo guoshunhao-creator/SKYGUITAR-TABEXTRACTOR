@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GuitarTabExtract · 吉他谱提取</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
     <h1>🎸 GuitarTabExtract</h1>
     <span class="sub">从 SKY GUITAR 视频提取可打印的吉他谱</span>
+    <nav class="modes">
+      <button class="mode active" data-mode="video">视频提取曲谱</button>
+      <button class="mode" data-mode="enhance">PDF 清晰化</button>
+    </nav>
     <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 .06-.94 7.07 7.07 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.26.42.5.42h3.84c.24 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
     </button>
@@ -55,7 +60,7 @@
     </form>
   </dialog>
 
-  <main class="layout">
+  <main class="layout" id="video-mode">
     <!-- 左侧：频道曲目 -->
     <aside class="sidebar">
       <div class="side-head">
@@ -216,6 +221,81 @@
     </section>
   </main>
 
+  <!-- PDF 清晰化工具 -->
+  <main id="enhance-mode" class="enhance hidden">
+    <div class="step">
+      <div class="step-title"><span class="num">1</span>选择 PDF 文件<span class="badge" id="e1-badge"></span></div>
+      <div class="step-body">
+        <div class="row">
+          <label class="btn" for="e-file">选择文件…</label>
+          <input id="e-file" type="file" accept="application/pdf,.pdf" class="hidden">
+          <span id="e-file-info" class="muted">从电脑里选一个截屏做成的模糊 PDF 乐谱。</span>
+        </div>
+        <details id="e-recent-box" class="hidden">
+          <summary>最近处理过的文件</summary>
+          <ul id="e-recent" class="recent"></ul>
+        </details>
+      </div>
+    </div>
+
+    <div class="step disabled" id="e-step2">
+      <div class="step-title"><span class="num">2</span>预览并选择页面<span class="badge" id="e2-badge"></span></div>
+      <div class="step-body">
+        <div class="row">
+          <label>页码范围 <input id="e-pages" placeholder="例：3-5,8"></label>
+          <button id="e-all" class="small ghost">全选</button>
+          <button id="e-none" class="small ghost">清空</button>
+          <span class="muted">点击缩略图选择/取消；按住 Shift 点击可选连续范围。</span>
+        </div>
+        <div id="e-thumbs" class="thumbs"></div>
+        <div class="row">
+          <button id="e-extract">提取选中页面</button>
+          <span id="e-extract-info" class="muted"></span>
+          <a id="e-extract-dl" class="btn ghost small hidden">下载提取的 PDF</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="step disabled" id="e-step3">
+      <div class="step-title"><span class="num">3</span>清晰化<span class="badge" id="e3-badge"></span></div>
+      <div class="step-body">
+        <div class="row">
+          <label class="check"><input id="e-color" type="checkbox" checked>去除蓝色方块、彩色高亮和灰色底色</label>
+          <label>输出分辨率
+            <select id="e-dpi"><option value="200">200 DPI</option><option value="300" selected>300 DPI（推荐）</option><option value="400">400 DPI</option></select>
+          </label>
+          <label>笔画粗细 <input id="e-strength" type="range" min="-30" max="30" step="5" value="0"> <span id="e-strength-val">0</span></label>
+        </div>
+        <div class="row">
+          <label>预览第 <select id="e-preview-page"></select> 页</label>
+          <button id="e-preview" class="ghost">预览效果</button>
+          <span class="muted">左边原图、右边处理后；点击图片可切换放大查看细节。</span>
+        </div>
+        <div id="e-compare" class="compare hidden">
+          <div><div class="cap">原图</div><img id="e-before" alt="原图"></div>
+          <div><div class="cap">清晰化后</div><img id="e-after" alt="处理后"></div>
+        </div>
+        <div id="e-job" class="job hidden"></div>
+        <button id="e-run">生成清晰化 PDF</button>
+      </div>
+    </div>
+
+    <div class="step disabled" id="e-step4">
+      <div class="step-title"><span class="num">4</span>保存<span class="badge" id="e4-badge"></span></div>
+      <div class="step-body">
+        <div class="row">
+          <label class="grow">标题 <input id="e-title"></label>
+          <button id="e-save">保存到我的曲谱</button>
+          <a id="e-result-open" class="btn ghost" target="_blank" rel="noopener">新窗口打开（可打印）</a>
+          <a id="e-result-dl" class="btn ghost">下载 PDF</a>
+        </div>
+        <span id="e-save-info" class="muted"></span>
+        <iframe id="e-frame" class="pdf-frame hidden" title="清晰化结果"></iframe>
+      </div>
+    </div>
+  </main>
+
   <script src="app.js"></script>
+  <script src="enhance.js"></script>
 </body>
 </html>
