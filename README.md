@@ -2,224 +2,379 @@
 
 # GuitarTabExtract 🎸
 
-Extract guitar tabs (TAB + standard notation) from scrolling/playing videos (local MP4 or URLs) or existing PDFs, filter dark frames, deduplicate with binarized pHash, remove blue/green highlight bars, optionally verify measure numbers with OCR, add a title banner, and export print-ready **A4 PDFs**.
+A small guitar-score tool that runs on your own machine and is used from the browser:
 
-## ✨ Key Features
+- **Video → Score**: finds the score panel in videos from the YouTube **SKY GUITAR** channel (or any video with a scrolling score), captures every row of TAB + standard notation, removes duplicates and the highlight cursor, and lays the rows out as a print-ready **A4 PDF**.
+- **PDF Enhance**: makes blurry score PDFs stitched together from screenshots readable. It removes blue boxes, colour highlights and grey backgrounds, upscales to 300 DPI and produces clean black-and-white pages. You can process just a few pages.
+- **My Videos / My Scores**: everything you downloaded or saved is listed, survives restarts, and can be viewed, printed or deleted at any time.
 
-- **Web UI (`webapp/`)**
-  - Lists every video of the **SKY GUITAR** YouTube channel with title search; other videos can be added by URL.
-  - Step by step: download → extract tabs → include/exclude rows → generate a print-ready A4 PDF (preview, print, download).
-- **Video Extraction & Dedup (`tab_snap.py`)**
-  - Supports local video files (e.g., `mp4/test_canon.f399.mp4`) and video URLs via `yt-dlp`.
-  - **Automatic tab-panel detection** (`panel_detect.py`): without `--crop`, it first finds the staff/TAB line groups and grows them to the whole light score panel, so the panel is found whether it sits at the bottom, the top or the top-left, together with the time range in which it appears. The crop edge is the panel edge, so tempo marks, position markers and circled numbers at the top are never clipped; the red-framed fingering diagram shown over the first row is painted out.
-  - Binarized pHash dedup that ignores transition frames, keeping one image per row.
-  - Manual time slicing (`--start` / `--end`), frame rate (`--fps`) and cropping (`--crop` with `--crop-top-pad`) are still available.
-- **Deduplication, Cleanup & A4 Layout (`dedup_tabs.py`)**
-  - **Direct PDF or image directory input**: Uses pure-Python `pypdf` to extract embedded bitmap pages with zero native build dependencies.
-  - **Cursor-aware pHash deduplication**: Binarizes frames (`--binarize`) before computing pHash so translucent highlight cursors do not break duplicate detection.
-  - **Drop leading rows**: `--drop-first N` removes the first N rows after dedup (default 0; automatic mode already handles the fingering-diagram overlay).
-  - **Print-grade monochrome cleanup**: `--clean-highlight` strips semi-transparent blue/green playback bars and restores highlighted notes/numbers to dark/black.
-  - **Gap & measure checks**: Optional `--check-measures` (requires `tesseract`) checks measure numbers, plus built-in frame-gap and pHash jump warnings.
-  - **A4 layout & title banner**: `--a4` composes standard A4 pages with independent top/bottom margins (`--a4-margin-top-mm`, `--a4-margin-bottom-mm`), row spacing (`--a4-gap-mm`), optional fixed rows per page (`--per-page`), and a centered title on page 1 (`--title`, `--title-font`).
+> ⚠️ The install and start scripts **currently support macOS only** (Apple Silicon / Intel). On other systems, see [Manual setup](#manual-setup-other-systems-untested).
+>
+> For personal study and practice only. Please read the [Copyright Notice](#️-copyright-notice) at the end.
 
-## 📁 Recommended Project Layout
+---
 
-```text
-GuitarTabExtract/
-├── tab_snap.py          # Step 1: download/load video, auto-detect panel, extract, dedup, PDF export
-├── pdf_enhance.py       # Screenshot score PDF enhancement (remove colour boxes, upscale, sharpen, binarize)
-├── panel_detect.py      # Automatic score-panel detection (position, time range, overlay box)
-├── dedup_tabs.py        # Step 2: PDF/dir dedup, OCR check, highlight cleanup, title, A4 layout
-├── webapp/              # Web UI (FastAPI backend + static frontend)
-├── downloadedVideo/     # Videos downloaded by the web UI (named by title) + downloads.json (ignored in Git)
-├── savedScores/        # PDFs saved in "My Scores" (ignored in Git)
-├── library/             # Web UI data: channel list, extracted rows, PDFs (ignored in Git)
-├── requirements.txt     # Python dependencies
-├── install.sh           # One-click installer (macOS only): Homebrew/Python/ffmpeg, clone, setup
-├── setup.sh             # Set up .venv and dependencies in a cloned project (macOS only)
-├── start.sh             # One-click start (macOS only): foreground by default, -b for background
-├── stop.sh              # One-click stop (macOS only): stops foreground or background servers
-├── start.command        # Double-click in Finder to start (runs start.sh in the foreground)
-├── README.md            # English documentation (default)
-├── README.zh-CN.md      # Simplified Chinese documentation
-├── mp4/                 # Local source videos (ignored in Git)
-└── pdf/                 # Generated PDFs (ignored in Git)
-```
+## Contents
 
-## 📥 Downloading YouTube Videos
+- [Quick Start](#-quick-start)
+- [Web UI Guide](#-web-ui-guide)
+  - [Layout](#layout)
+  - [Video → Score](#video--score)
+  - [PDF Enhance](#pdf-enhance)
+  - [My Videos and My Scores](#my-videos-and-my-scores)
+  - [Settings](#settings)
+  - [Where data is stored](#where-data-is-stored)
+- [Installation & Startup Details](#-installation--startup-details)
+- [Command-line Tools](#-command-line-tools)
+- [How It Works](#-how-it-works)
+- [FAQ](#-faq)
+- [Project Structure](#-project-structure)
+- [Copyright Notice](#️-copyright-notice)
 
-Use **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** to download YouTube videos reliably (YouTube player rules change often, so keep `yt-dlp` updated):
+---
 
-```bash
-# Install / upgrade
-pip install -U yt-dlp
-# Or on macOS (Homebrew)
-brew install yt-dlp
+## 🚀 Quick Start
 
-# Download and merge MP4 into mp4/
-yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" \
-  --merge-output-format mp4 \
-  -o "mp4/%(title)s.%(ext)s" \
-  "https://www.youtube.com/watch?v=VIDEO_ID"
-```
-
-Downloading to `mp4/` first and passing the local file to `tab_snap.py` is recommended when re-tuning `--crop`, `--start`, or `--fps`, or when dealing with auth/rate limits.
-
-## 🚀 Installation (macOS only for now)
-
-> ⚠️ The one-click installer `install.sh`, the setup script `setup.sh` and the start/stop scripts `start.sh`, `stop.sh`, `start.command` **currently support macOS only** (Apple Silicon / Intel). Linux and Windows are untested; see “Manual Setup” below if you want to try.
-
-### One-click install (recommended)
-Open Terminal and paste:
+**1. One-click install**: open Terminal and paste:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | bash
 ```
 
-The script will:
-1. Check/install the Xcode Command Line Tools (for `git`) and [Homebrew](https://brew.sh) (first install asks for your login password);
-2. Install **Python 3.10+** and **ffmpeg** via Homebrew;
-3. Clone the project into `~/GuitarTabExtract` (or update it if it already exists);
-4. Create `.venv` and install `requirements.txt`.
+The script installs everything needed (Homebrew, Python, ffmpeg) and puts the project in `~/GuitarTabExtract`.
 
-Then open `~/GuitarTabExtract` in Finder and **double-click `start.command`** — the server starts and your browser opens automatically. Or use `start.sh` / `stop.sh` in Terminal (see “Web UI”). To upgrade later, just run the install command again; your videos, scores and settings are kept.
-
-Optional: set `GTE_DIR` to choose the install folder, e.g. `curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_DIR=~/Apps/GuitarTab bash`.
-
-### Already cloned (macOS)
-Run `./setup.sh` in the project folder: checks/installs `ffmpeg`, creates `.venv`, installs dependencies and creates `mp4/` and `pdf/`.
-
-### System Requirements
-- **Python 3.10+** (the Python bundled with macOS is too old; the installer gets a newer one from Homebrew)
-- **ffmpeg** (required for frame extraction and waveforms)
-- **tesseract** (optional, only for `--check-measures`: `brew install tesseract`)
-
-### Manual Setup (other systems, untested)
+**2. Start**: open `~/GuitarTabExtract` in Finder and **double-click `start.command`**, or run in Terminal:
 
 ```bash
-# 1. Create and activate virtual environment
+cd ~/GuitarTabExtract
+./start.sh        # foreground, Ctrl+C to stop
+./start.sh -b     # background, keeps running after you close the terminal
+./stop.sh         # stop
+```
+
+Your browser opens http://127.0.0.1:8765 automatically.
+
+**3. Upgrade**: run the install command from step 1 again. Your videos, scores and settings are kept.
+
+---
+
+## 🌐 Web UI Guide
+
+> The UI is currently in Chinese. Button names below are given as “English (中文)”.
+
+### Layout
+
+| Area | Purpose |
+| --- | --- |
+| Top: **Video → Score (视频提取曲谱) / PDF Enhance (PDF 清晰化)** | Switch between the two tools |
+| Top right: **⚙ gear** | Settings (resolution, folders, port, cookies) |
+| Left: three tabs | **Channel (频道曲目)**, **My Videos (我的视频)**, **My Scores (我的曲谱)**. Each tab keeps its own search text and scroll position |
+| Right: workspace | After choosing a video, follow steps 1 → 4 |
+
+### Video → Score
+
+**Pick a song**
+- The first time, click **Refresh channel list (刷新频道列表)** to load every SKY GUITAR video. The list is stored locally and searches run locally after that; refresh by hand when the channel posts new videos.
+- Type in the search box to filter, e.g. `canon`, `chopin`.
+- For videos from other channels, paste a YouTube link or video ID under **Add a video by link (按链接添加其他视频)**.
+
+**① Download (下载视频)**
+- Click **Download (下载)**. The video is downloaded at the resolution in Settings (720p by default) and can be played in the page.
+- Files are named after the video title and saved in `downloadedVideo/`. A video is never downloaded twice, even after a restart.
+- **Delete video file (删除视频文件)** removes only the video. Extracted rows and PDFs are kept.
+
+**② Extract (提取谱面)**
+- Just click **Extract (提取)**. The panel position (bottom, top or top-left) and the time range where it appears are detected automatically.
+- To extract only part of the video, set start and end times:
+  1. Click on the audio waveform to seek. This only seeks; it does not start playback, so you can listen with the player first.
+  2. Click **Use current position (设为当前位置)** to fill in the start or end time.
+  3. **Clear (清空（自动识别）)** goes back to automatic detection.
+- **Advanced (高级参数)**: frames per second, dedup threshold, manual crop in ffmpeg crop format. Use these only if detection fails or the video does not use the SKY GUITAR layout.
+
+**③ Review (检查谱面)**
+- Every extracted row is listed. Click a row to exclude or restore it, or use **Select all (全选)** / **Select none (全不选)**.
+
+**④ Generate PDF (生成可打印 PDF)**
+- Options: title, top / bottom / side margins, row gap, rows per page, DPI, **clean blue/green highlights to black-and-white**, **A4 landscape**.
+- Click **Generate PDF (生成 PDF)**, then preview it in the page, or open it in a new window to print or download.
+- Click **Save to My Scores (保存到我的曲谱)** to keep the PDF. Saving the same video again replaces the old version.
+
+### PDF Enhance
+
+Use this for PDFs stitched together from video screenshots: blurry text, blue boxes or highlight bars, grey backgrounds. Click **PDF Enhance (PDF 清晰化)** at the top.
+
+**① Choose a PDF (选择 PDF 文件)**
+- Click **Choose file (选择文件…)** and pick a PDF on your computer.
+- Processed files appear under **Recent files (最近处理过的文件)**, so you can come back to them later. Deleting an entry removes its working copy; anything saved to My Scores is kept.
+
+**② Preview and select pages (预览并选择页面)**
+- All pages are shown as thumbnails. Click a thumbnail to select or deselect it; Shift-click selects a range.
+- Or type a range such as `3-5,8` in the **page range (页码范围)** box. The thumbnails and the box stay in sync.
+- Click **Extract selected pages (提取选中页面)**. Only these pages go on to the next step, and you can download the extracted PDF on its own.
+
+**③ Enhance (清晰化)**
+- **Remove blue boxes, colour highlights and grey background (去除蓝色方块、彩色高亮和灰色底色)** (on by default): light colour boxes turn white; highlighted notes and numbers turn black.
+- **Output resolution (输出分辨率)**: 200 / 300 (recommended) / 400 DPI. Higher is sharper but makes bigger files.
+- **Stroke weight (笔画粗细)**: move right for bolder strokes, so thin lines and small digits are kept; move left for thinner strokes and less leftover grey noise.
+- Before generating, pick a page and click **Preview (预览效果)**: original on the left, enhanced on the right. Click the images to zoom to full size; both sides scroll together.
+- When you are happy, click **Generate enhanced PDF (生成清晰化 PDF)**. It takes about 2–3 seconds per page.
+
+**④ Save (保存)**
+- Enter a title and click **Save to My Scores (保存到我的曲谱)**, or open it in a new window (to print) or download it.
+
+### My Videos and My Scores
+
+- **My Videos**: every video you downloaded. Open one to continue where you left off.
+- **My Scores**: every PDF you saved. View, print, download or delete them in the page.
+  - **Rename (重命名)**: click the button or double-click the title. This renames the actual PDF file on disk (`.pdf` is added for you). Names can’t contain `\ / : * ? " < > |` or clash with another file in the folder. Once renamed, saving that score again keeps the new file name and only updates the content.
+  - Scores made from a video have an **Open video (打开对应视频)** button.
+  - Scores made with PDF Enhance have a **Back to PDF Enhance (回到清晰化工具)** button.
+
+### Settings
+
+Open with the gear icon at the top right. Settings are stored in `library/settings.json`.
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Download resolution | 720p | Best available, 1080p, 720p or 480p. 720p is enough for panel detection |
+| Video folder | `downloadedVideo/` in the project | Affects new downloads only; existing videos keep working |
+| Score folder | `savedScores/` in the project | Affects newly saved scores only; existing ones keep working |
+| Use browser cookies for downloads | Off | If YouTube asks you to confirm you’re not a bot or to sign in, choose the browser you use YouTube in (Chrome, Safari, …) |
+| Web port | 8765 | Takes effect after a restart; `--port` on the command line wins |
+
+### Where data is stored
+
+All of these are listed in `.gitignore`, so they never go into the repository.
+
+| Location | Contents |
+| --- | --- |
+| `downloadedVideo/` | Downloaded videos (named by title) |
+| `savedScores/` | PDFs in My Scores |
+| `library/channel.json` | Channel video list |
+| `library/downloads.json`, `library/scores.json` | Download list, score list |
+| `library/settings.json` | Settings |
+| `library/videos/<video id>/` | Extracted rows, generated PDF and waveform for each video |
+| `library/enhance/<job id>/` | PDF Enhance working files: a copy of the uploaded file, extracted pages, result |
+| `library/server.log`, `library/server.pid` | Log and process ID when running in the background |
+
+---
+
+## 🧰 Installation & Startup Details
+
+### What the installer does
+
+`install.sh` does the following, in order:
+
+1. Checks for / installs the Xcode Command Line Tools (for `git`) and [Homebrew](https://brew.sh). The first Homebrew install asks for your login password.
+2. Installs **Python 3.10+** and **ffmpeg** with Homebrew. The Python that ships with macOS is too old.
+3. Clones the project into `~/GuitarTabExtract`, or updates it if it is already there.
+4. Creates a `.venv` virtual environment and installs `requirements.txt`.
+
+It is safe to run again: anything already installed is skipped.
+
+To install somewhere else, set `GTE_DIR`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_DIR=~/Apps/GuitarTab bash
+```
+
+### Already cloned with git
+
+Run `./setup.sh` in the project folder. It checks for / installs ffmpeg, creates `.venv`, and installs or upgrades the dependencies.
+
+### Start and stop
+
+| Command | Notes |
+| --- | --- |
+| `./start.sh` | Foreground: logs in the terminal, Ctrl+C to stop. Same as double-clicking `start.command` |
+| `./start.sh -b` | Background: keeps running after the terminal closes; logs go to `library/server.log` |
+| `./start.sh --no-open` | Don’t open the browser (can be combined with `-b`) |
+| `./start.sh -b --port 9000` | Other options are passed to the server (see below) |
+| `./stop.sh` | Stops the server, whether it runs in the foreground or the background |
+
+Running `start.sh` while the server is already up only reports that it is running; it does not start a second copy.
+
+Server options (you can also start it directly with `.venv/bin/python -m webapp.server`):
+
+| Option | Notes |
+| --- | --- |
+| `--port 9000` | Port (wins over the port in Settings) |
+| `--host 0.0.0.0` | Allow other devices on your network (default: this machine only) |
+| `--cookies-from-browser chrome` | Use the browser’s login for downloads (wins over Settings) |
+| `--video-dir /path` | Default video folder (or the `GTE_VIDEO_DIR` environment variable) |
+| `--open` | Open the browser after starting (`start.sh` adds it by default) |
+
+The `GTE_LIBRARY=/path` environment variable moves the `library/` data folder.
+
+### Requirements
+
+- **Python 3.10+**
+- **ffmpeg**: needed for frame extraction and waveforms.
+- **tesseract**: optional, only needed for the command-line `--check-measures`; install with `brew install tesseract`.
+
+### Manual setup (other systems, untested)
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
-
-# 2. Upgrade pip and install dependencies
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-
-# 3. Create working folders
-mkdir -p mp4 pdf
-
-# 4. Install ffmpeg
-# macOS:   brew install ffmpeg
-# Ubuntu:  sudo apt update && sudo apt install -y ffmpeg
-# Windows: winget install Gyan.FFmpeg
+# install ffmpeg — Ubuntu: sudo apt install -y ffmpeg; Windows: winget install Gyan.FFmpeg
+python -m webapp.server --open
 ```
 
-## 🌐 Web UI (recommended)
+---
+
+## 💻 Command-line Tools
+
+Everything in the web UI also works from the command line, which is handy for batch jobs or tuning parameters. Run these commands in the project folder.
+
+### Extract rows from a video: `tab_snap.py`
 
 ```bash
-./start.sh                  # foreground: logs in the terminal, Ctrl+C to stop (same as double-clicking start.command)
-./start.sh -b               # background: keeps running after the terminal closes, logs to library/server.log
-./start.sh -b --port 9000   # other options are passed to the server; --no-open skips opening the browser
-./stop.sh                   # stop the server (foreground or background)
+# Local video: detect the panel and its time range automatically (recommended)
+.venv/bin/python tab_snap.py mp4/test_canon.mp4 -o pdf/canon_tabs.pdf
+
+# Online link (--keep-video keeps the downloaded file)
+.venv/bin/python tab_snap.py "https://www.youtube.com/watch?v=VIDEO_ID" --keep-video -o pdf/canon_tabs.pdf
+
+# Manual time range and crop (videos that do not use the SKY GUITAR layout)
+.venv/bin/python tab_snap.py mp4/test_canon.mp4 --start 00:03:53 --fps 2 \
+  --crop "iw:ih*0.4:0:ih*0.6" --crop-top-pad 0.02 -o pdf/canon_tabs.pdf
 ```
 
-The browser opens automatically (default http://127.0.0.1:8765). Running `start.sh` again while the server is up does nothing; the PID is kept in `library/server.pid`.
-
-1. Click **Refresh channel list** (top left) to load all SKY GUITAR videos (cached in `library/channel.json`), then filter by title.
-2. Select a video and click through: **Download** → **Extract** → click rows to exclude them → **Generate PDF**. After downloading you can play the video in the page; before extracting, click the audio waveform to place the cursor (it does not start playback; use the player to listen) and use "set to current position" for start/end (leave empty for auto-detection).
-3. Preview the PDF in the page, or open it in a new window to print or download; click **Save to My Scores** to keep it in `savedScores/`.
-4. Switch to **PDF Enhance** (top bar): pick a blurry score PDF → preview and select pages → extract → preview the result (removes blue boxes/highlights and grey background, upscales to 300 DPI, sharpens, binarizes) → generate the PDF → save it to My Scores. CLI: `.venv/bin/python pdf_enhance.py "pdf/xxx.pdf" --pages 3-5 -o pdf/clear.pdf`.
-5. The sidebar has three tabs: **Channel** (all channel videos), **My Videos** (downloaded videos) and **My Scores** (saved PDFs: view, print, download, delete).
-
-The gear icon (top right) opens **Settings**: download resolution (highest / 1080p / 720p (default) / 480p), the video folder, the score folder (changing a folder only affects files saved afterwards; existing files keep working) the web port (takes effect after a restart; `--port` on the command line wins) and browser cookies for downloads (off by default; enable only when YouTube asks you to sign in), stored in `library/settings.json`.
-
-Downloaded videos are named after their title, saved under `downloadedVideo/` (configurable in Settings) and recorded in `library/downloads.json`, so after a restart already-downloaded videos are never fetched again (entries whose file was deleted are dropped automatically).
-
-Options: `--port 9000`; `--cookies-from-browser chrome` when YouTube asks you to sign in ("Sign in to confirm you're not a bot"); `--video-dir /path` (or env var `GTE_VIDEO_DIR`) changes the video folder; env var `GTE_LIBRARY=/path` moves the data directory.
-
-## 📖 Command-line Usage
-
-### Step 1: Extract frames from video (`tab_snap.py`)
-
-```bash
-# Local video: automatic panel and time-range detection (recommended)
-.venv/bin/python tab_snap.py mp4/test_canon.f399.mp4 -o pdf/sky_canon_tabs.pdf
-
-# Direct URL (with --keep-video to cache the download)
-.venv/bin/python tab_snap.py "https://www.youtube.com/watch?v=VIDEO_ID" --keep-video -o pdf/sky_canon_tabs.pdf
-
-# Manual time range and crop (for videos with a different layout)
-.venv/bin/python tab_snap.py mp4/test_canon.f399.mp4 \
-  --start 00:03:53 \
-  --fps 2 \
-  --crop "iw:ih*0.4:0:ih*0.6" \
-  --crop-top-pad 0.02 \
-  -o pdf/sky_canon_tabs.pdf
-```
-
-### Step 2: Deduplicate, clean highlight bars, add title, and export A4 PDF (`dedup_tabs.py`)
-
-```bash
-.venv/bin/python dedup_tabs.py pdf/sky_canon_tabs.pdf \
-  --title "CANON IN D" \
-  --binarize 180 \
-  --threshold 5 \
-  --clean-highlight \
-  --a4 \
-  --a4-margin-mm 12 \
-  --a4-margin-top-mm 18 \
-  --a4-margin-bottom-mm 10 \
-  --a4-gap-mm 6 \
-  --dpi 200 \
-  -o pdf/sky_canon_tabs_A4_print.pdf
-```
-
-## ⚙️ Options Reference
-
-### `tab_snap.py`
-| Option | Default | Description |
+| Option | Default | Notes |
 | --- | --- | --- |
-| `--start` / `--end` | auto | Time range; defaults to when the score panel first/last appears |
-| `--fps` | `2.0` | Frames extracted per second |
-| `--crop` | auto-detect | Manual `ffmpeg` crop expression, e.g., `iw:ih*0.4:0:ih*0.6` |
-| `--no-auto-crop` | off | Disable detection (full frame when no `--crop`) |
-| `--crop-top-pad` | `0.02` | Manual `--crop` only: ratio of frame height to expand top crop upward |
-| `--threshold` | `6` | pHash deduplication threshold |
-| `--min-stable` | `2` | Minimum consecutive frames for a row to be kept (drops transitions) |
-| `--dpi` | `150.0` | Output PDF DPI |
-| `--keep-video` | Off | Keep downloaded video file |
+| `--start` / `--end` | auto | Start / end time; by default, when the panel first / last appears |
+| `--fps` | `2.0` | Frames sampled per second |
+| `--crop` | auto | Manual ffmpeg crop, e.g. `iw:ih*0.4:0:ih*0.6` |
+| `--no-auto-crop` | off | Disable detection (uses the whole frame if no `--crop` is given) |
+| `--crop-top-pad` | `0.02` | Manual `--crop` only: how far to extend the top edge upwards (fraction of frame height) |
+| `--threshold` | `6` | pHash dedup threshold |
+| `--min-stable` | `2` | A frame must stay unchanged this many frames to be kept (drops transitions) |
+| `--dpi` | `150` | Output PDF resolution |
+| `--cookies-from-browser` | none | Use the browser’s login for downloads, e.g. `chrome` |
+| `--keep-video` | off | Keep the downloaded video |
 
-### `dedup_tabs.py`
-| Option | Default | Description |
+### Dedup, clean and A4 layout: `dedup_tabs.py`
+
+The input can be a PDF from `tab_snap.py` or a folder of images.
+
+```bash
+.venv/bin/python dedup_tabs.py pdf/canon_tabs.pdf --title "CANON IN D" \
+  --clean-highlight --a4 --a4-margin-top-mm 18 --a4-margin-bottom-mm 10 --a4-gap-mm 6 \
+  -o pdf/canon_A4_print.pdf
+```
+
+| Option | Default | Notes |
 | --- | --- | --- |
-| `--binarize` | `180` | Binarization threshold used before pHash comparison |
-| `--threshold` | `5` | Max pHash Hamming distance treated as duplicate |
-| `--drop-first` | `0` | Remove the first `N` rows after deduplication |
-| `--clean-highlight` | Off | Remove blue/green highlight bars and convert to monochrome |
-| `--a4` | Off | Compose pages onto standard A4 canvas |
-| `--a4-landscape` | Off | Use landscape A4 orientation (with `--a4`) |
-| `--a4-margin-mm` | `12.0` | Default margin in mm (`--a4-margin-mm 12` applies to all sides unless overridden) |
-| `--a4-margin-top-mm` | Same as default | Override top A4 margin in mm |
-| `--a4-margin-bottom-mm` | Same as default | Override bottom A4 margin in mm |
-| `--a4-gap-mm` | `6.0` | Vertical spacing between rows in mm |
-| `--per-page` | `0` | Fixed rows per A4 page (`0` = auto-fit by height) |
-| `--title` | None | Title drawn centered on page 1, e.g., `"CANON IN D"` |
-| `--title-font` | Auto | Path to custom `.ttf`/`.ttc` font file |
-| `--check-measures` | Off | Enable OCR measure-number verification (requires `tesseract`) |
-| `--dry-run` | Off | Preview actions without moving, deleting, or exporting |
+| `--binarize` | `180` | Binarization threshold before hashing (keeps the cursor from affecting dedup) |
+| `--threshold` | `5` | Max pHash Hamming distance counted as a duplicate |
+| `--drop-first` | `0` | Drop the first N rows after dedup |
+| `--clean-highlight` | off | Remove blue/green highlight bars and convert to black-and-white |
+| `--a4` / `--a4-landscape` | off | A4 portrait / landscape layout |
+| `--a4-margin-mm` | `12` | Page margin (mm); set top and bottom separately with `--a4-margin-top-mm`, `--a4-margin-bottom-mm` |
+| `--a4-gap-mm` | `6` | Gap between rows (mm) |
+| `--per-page` | `0` | Rows per page (`0` = fill by height) |
+| `--title` / `--title-font` | none / auto | First-page title and font file |
+| `--check-measures` | off | OCR the measure numbers to catch missing rows (needs tesseract) |
+| `--dpi` | `200` | Output resolution |
+| `--dry-run` | off | Preview only, write nothing |
 
-## 🛠 Troubleshooting
+### Enhance a PDF: `pdf_enhance.py`
 
-- **Missing `pypdf`**: Run `.venv/bin/python -m pip install "pypdf>=4.0.0"`.
-- **Vector-only PDFs**: `pypdf` extracts embedded images; for vector PDFs, extract from source frames or render pages first.
-- **Residual highlight tint**: Widen the color check in `clean_highlight_bar()` (for example `b > 165 and (b - r) > 8`).
-- **Panel detection fails** ("no light score panel found"): the video uses a different layout; pass `--crop` manually (in the web UI: "Advanced parameters").
-- **YouTube 403 / sign-in required**: run `pip install -U yt-dlp`; if it persists, add `--cookies-from-browser chrome` (CLI and web UI).
-- **CJK title rendering**: Pass a CJK-capable font via `--title-font` (e.g., `/System/Library/Fonts/PingFang.ttc` on macOS).
+```bash
+.venv/bin/python pdf_enhance.py "pdf/Sky Guitar.pdf" --pages 3-5,8 -o pdf/clear.pdf
+```
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `--pages` | all | Page range, e.g. `1-3,5` or `8-` (page 8 to the end) |
+| `--dpi` | `300` | Output resolution |
+| `--keep-color` | off | Keep colour boxes (removed by default) |
+| `--strength` | `0` | -30 to 30: positive gives bolder strokes, negative thinner |
+
+### Download a video by hand: yt-dlp
+
+The web UI downloads videos for you. If you want a local copy first, so you can tune parameters on the command line:
+
+```bash
+.venv/bin/yt-dlp -f "bv*[height<=720]+ba/b" --merge-output-format mp4 \
+  -o "mp4/%(title)s.%(ext)s" "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
+---
+
+## 🔬 How It Works
+
+- **Panel detection** (`panel_detect.py`): looks for groups of evenly spaced horizontal staff lines (5-line staves / 6-line TAB) in sampled frames, then grows each group out to the whole light-coloured panel. Taking the median over many frames gives a stable crop and the time range where the panel appears. The crop follows the panel edge, so tempo and position marks at the top are not cut off, and the red fingering-chart overlay at the start is detected and dropped.
+- **Dedup** (`tab_snap.py`): each frame is binarized before computing a perceptual hash (pHash), so the semi-transparent playback cursor doesn’t matter. Frames are split into segments by comparing each one with the previous frame; only frames that stay stable are kept, one per score row.
+- **Clean and layout** (`dedup_tabs.py`): blue/green highlight bars go back to a white background and highlighted notes back to black; the rows are then laid out on A4 pages with a title.
+- **PDF enhancement** (`pdf_enhance.py`):
+  1. Takes each page’s original image.
+  2. Uses the minimum of the R, G and B channels as the grey level, so light colour boxes turn white and coloured notes turn black.
+  3. Estimates the background brightness and divides it out, removing grey backgrounds and shadows.
+  4. Upscales with Lanczos to the target resolution, sharpens, and binarizes with an Otsu threshold, keeping a narrow transition at the edges so they don’t look jagged.
+
+---
+
+## 🛠 FAQ
+
+**A YouTube download fails with 403, or says “Sign in to confirm you’re not a bot”**
+1. Upgrade yt-dlp first: `.venv/bin/python -m pip install -U yt-dlp`.
+2. If it still fails, set “Use browser cookies for downloads” in Settings to a browser where you are signed in to YouTube. The first time Chrome cookies are read, macOS asks for your keychain password.
+
+**“没有在视频中找到浅色乐谱面板” (no light score panel found in the video)**
+The video doesn’t use the usual light-panel layout. Enter a manual crop under **Advanced**, e.g. `iw:ih*0.45:0:ih*0.55`, which takes the bottom 45% of the frame.
+
+**Extracted rows are duplicated or missing**
+- Duplicates: raise the dedup threshold a little (e.g. 8).
+- Missing rows: lower the dedup threshold (e.g. 4), or set frames per second to 3–4.
+- Extra rows can simply be excluded in the Review step.
+
+**Thin lines break / small digits are hard to read after enhancement**
+Move “Stroke weight” to the right (e.g. +10), or use 400 DPI.
+
+**Grey specks remain after enhancement**
+Move “Stroke weight” to the left (e.g. -10).
+
+**The server doesn’t start because the port is in use**
+Choose another port in Settings, or run `./start.sh --port 9000`.
+
+**ffmpeg not found**
+Run `brew install ffmpeg`.
+
+**A Chinese title shows up as boxes**
+Add `--title-font /System/Library/Fonts/PingFang.ttc` on the command line.
+
+---
+
+## 📁 Project Structure
+
+```text
+GuitarTabExtract/
+├── webapp/              # Web UI: FastAPI backend (server.py) + static frontend (static/)
+├── tab_snap.py          # Video download/load, frame extraction, dedup, PDF export
+├── panel_detect.py      # Automatic panel detection (position, time range, fingering overlay)
+├── dedup_tabs.py        # Second-pass dedup, highlight cleanup, OCR check, title & A4 layout
+├── pdf_enhance.py       # Screenshot score PDF enhancement
+├── install.sh           # One-click installer (macOS only)
+├── setup.sh             # Set up .venv and dependencies in a cloned project (macOS only)
+├── start.sh / stop.sh   # Start (foreground / -b background) and stop (macOS only)
+├── start.command        # Double-click in Finder to start
+├── requirements.txt     # Python dependencies
+├── downloadedVideo/     # Downloaded videos (not in git)
+├── savedScores/         # My Scores (not in git)
+├── library/             # Web UI data (not in git)
+├── mp4/ · pdf/          # Input / output folders for the command line (not in git)
+└── README.md · README.zh-CN.md
+```
+
+---
 
 ## ⚠️ Copyright Notice
 
-This tool was built only to explore the technique of extracting tabs from videos automatically, and is intended for personal study and practice. The videos and scores are copyrighted by [SKY GUITAR](https://www.youtube.com/@SkyGuitar) and the original authors. Do not use extracted content commercially, and do not publicly distribute, repost or sell it, or otherwise infringe SKY GUITAR's intellectual property. If you enjoy their work, subscribe to the SKY GUITAR channel and get the official scores through their official channels to support the creators.
+This tool was made only to explore techniques for automatically extracting scores from videos, and is for personal study and practice only. The videos and scores are copyrighted by [SKY GUITAR](https://www.youtube.com/@SkyGuitar) and the original authors. Do not use extracted content for any commercial purpose, and do not publicly distribute, repost or sell it, or otherwise infringe SKY GUITAR’s intellectual property. If you enjoy these works, please subscribe to the SKY GUITAR channel and get the official scores through its official channels to support the creator.
 
 ## 📄 License
 

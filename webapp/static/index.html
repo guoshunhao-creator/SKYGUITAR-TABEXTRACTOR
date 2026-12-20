@@ -104,13 +104,20 @@
         <div class="video-head">
           <img id="sv-thumb" alt="">
           <div>
-            <h2 id="sv-title"></h2>
+            <h2 id="sv-title" title="双击重命名"></h2>
+            <form id="sv-rename" class="rename hidden">
+              <input id="sv-name" autocomplete="off" spellcheck="false" aria-label="文件名"><span class="ext">.pdf</span>
+              <button type="submit" class="small">确定</button>
+              <button type="button" id="sv-rename-cancel" class="small ghost">取消</button>
+            </form>
+            <p class="error hidden" id="sv-rename-err"></p>
             <p class="muted" id="sv-info"></p>
           </div>
         </div>
         <div class="score-actions">
           <a id="sv-open" class="btn ghost" target="_blank" rel="noopener">新窗口打开（可打印）</a>
           <a id="sv-download" class="btn ghost">下载 PDF</a>
+          <button id="sv-rename-btn" class="ghost">重命名</button>
           <button id="sv-video" class="ghost">打开对应视频</button>
           <button id="sv-delete" class="ghost">删除曲谱</button>
         </div>

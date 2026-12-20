@@ -190,3 +190,9 @@ button.ghost, .btn.ghost { background: #fff; color: var(--accent); }
 .compare .cap { position: sticky; top: 0; background: #f3f3ef; font-size: 12px; padding: 3px 8px; color: var(--muted); }
 .compare img { display: block; width: 100%; cursor: zoom-in; }
 .compare.zoom img { width: auto; max-width: none; cursor: zoom-out; }
+
+/* 我的曲谱：重命名 */
+#sv-title { cursor: text; }
+.rename { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+.rename input { font-size: 16px; padding: 4px 8px; min-width: 320px; border: 1px solid var(--accent); border-radius: 6px; }
+.rename .ext { color: var(--muted); margin-right: 4px; }

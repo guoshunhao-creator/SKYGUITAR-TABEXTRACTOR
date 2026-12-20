@@ -945,10 +945,15 @@ def _store_score(score_id: str, src: Path, title: str, extra: dict) -> dict:
     score_dir = _score_root()
     score_dir.mkdir(parents=True, exist_ok=True)
     old = _find_score(score_id)
-    base = _safe_filename(title)
-    target = score_dir / f"{base}.pdf"
-    if target.exists() and not (old and Path(old["path"]) == target):
-        target = score_dir / f"{base} [{score_id}].pdf"
+    if old and old.get("renamed"):
+        # 用户在“我的曲谱”里改过文件名：沿用改过的名字和位置，只更新内容
+        target = Path(old["path"])
+        title = old["title"]
+    else:
+        base = _safe_filename(title)
+        target = score_dir / f"{base}.pdf"
+        if target.exists() and not (old and Path(old["path"]) == target):
+            target = score_dir / f"{base} [{score_id}].pdf"
     tmp = target.with_name(target.name + ".tmp")
     shutil.copyfile(src, tmp)
     tmp.replace(target)
@@ -963,6 +968,7 @@ def _store_score(score_id: str, src: Path, title: str, extra: dict) -> dict:
     entry = {
         "title": title,
         **extra,
+        **({"renamed": True} if old and old.get("renamed") else {}),
         "file": target.name,
         "path": str(target),
         "pages": pages,
@@ -1010,6 +1016,46 @@ def get_score_pdf(video_id: str, download: bool = False) -> FileResponse:
         content_disposition_type="attachment" if download else "inline",
         headers={"Cache-Control": "no-cache"},
     )
+
+
+INVALID_NAME_CHARS = '\\/:*?"<>|'
+
+
+class RenameScoreBody(BaseModel):
+    name: str
+
+
+@app.put("/api/scores/{score_id}/rename")
+def rename_score(score_id: str, body: RenameScoreBody) -> dict:
+    """重命名曲谱：直接改磁盘上的 PDF 文件名（在原目录内），列表里显示的名字同步更新。"""
+    _check_score_id(score_id)
+    score = _find_score(score_id)
+    if not score:
+        raise HTTPException(404, "曲谱不存在")
+    name = (body.name or "").strip()
+    if name.lower().endswith(".pdf"):
+        name = name[:-4].rstrip()
+    if not name:
+        raise HTTPException(400, "文件名不能为空")
+    if any(c in INVALID_NAME_CHARS for c in name) or any(ord(c) < 32 for c in name):
+        raise HTTPException(400, '文件名不能包含这些字符：\\ / : * ? " < > |')
+    if name.startswith("."):
+        raise HTTPException(400, "文件名不能以“.”开头（会变成隐藏文件）")
+    if len(name.encode("utf-8")) > 240:
+        raise HTTPException(400, "文件名太长")
+    old = Path(score["path"])
+    target = old.with_name(f"{name}.pdf")
+    if target != old:
+        # macOS 默认不区分大小写：只改大小写时 target 也“存在”，但其实是同一个文件
+        if target.exists() and not target.samefile(old):
+            raise HTTPException(409, f"目录里已有同名文件：{target.name}")
+        tmp = old.with_name(f".rename_{score_id}.pdf")
+        old.rename(tmp)
+        tmp.rename(target)
+    entry = {k: v for k, v in score.items() if k != "id"}
+    entry.update({"title": name, "file": target.name, "path": str(target), "renamed": True})
+    _update_scores(score_id, entry)
+    return {"id": score_id, **entry}
 
 
 @app.delete("/api/scores/{video_id}")

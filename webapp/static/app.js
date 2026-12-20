@@ -591,13 +591,14 @@ async function showScore(id) {
   $("#score-view").classList.remove("hidden");
   $("#sv-thumb").src = sc.thumbnail || "";
   $("#sv-title").textContent = sc.title;
+  closeRename();
   $("#sv-info").textContent = [
     sc.pages ? `${sc.pages} 页` : "",
     `${(sc.size / 1e6).toFixed(1)} MB`,
     `保存于 ${new Date(sc.saved_at * 1000).toLocaleString()}`,
     sc.path,
   ].filter(Boolean).join(" · ");
-  const v = Math.round(sc.saved_at);
+  const v = `${Math.round(sc.saved_at)}-${encodeURIComponent(sc.file)}`;
   $("#sv-open").href = `/api/scores/${id}/pdf?v=${v}`;
   $("#sv-download").href = `/api/scores/${id}/pdf?download=true&v=${v}`;
   $("#sv-frame").src = `/api/scores/${id}/pdf?v=${v}`;
@@ -613,6 +614,39 @@ $("#sv-video").addEventListener("click", async () => {
   document.querySelector('.mode[data-mode="enhance"]').click();
   try { await openEnhance(id.slice(4)); } catch (err) { alert("处理记录已删除，只保留了保存的曲谱。"); }
 });
+// 重命名：改的是磁盘上 PDF 的真实文件名（扩展名固定为 .pdf）
+function openRename() {
+  const sc = state.scores.find((x) => x.id === state.currentScore);
+  if (!sc) return;
+  $("#sv-name").value = sc.file.replace(/\.pdf$/i, "");
+  $("#sv-title").classList.add("hidden");
+  $("#sv-rename").classList.remove("hidden");
+  $("#sv-rename-err").classList.add("hidden");
+  $("#sv-name").focus();
+  $("#sv-name").select();
+}
+function closeRename() {
+  $("#sv-rename").classList.add("hidden");
+  $("#sv-rename-err").classList.add("hidden");
+  $("#sv-title").classList.remove("hidden");
+}
+$("#sv-rename-btn").addEventListener("click", openRename);
+$("#sv-title").addEventListener("dblclick", openRename);
+$("#sv-rename-cancel").addEventListener("click", closeRename);
+$("#sv-name").addEventListener("keydown", (e) => { if (e.key === "Escape") closeRename(); });
+$("#sv-rename").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = state.currentScore;
+  try {
+    await api(`/api/scores/${id}/rename`, { method: "PUT", body: { name: $("#sv-name").value } });
+    await showScore(id);
+  } catch (err) {
+    $("#sv-rename-err").textContent = err.message;
+    $("#sv-rename-err").classList.remove("hidden");
+    $("#sv-name").focus();
+  }
+});
+
 $("#sv-delete").addEventListener("click", async () => {
   const id = state.currentScore;
   if (!id || !confirm("删除这份曲谱？PDF 文件也会被删除（视频和提取的谱面不受影响）。")) return;
