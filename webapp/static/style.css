@@ -24,6 +24,7 @@ a { color: var(--accent); }
   padding: 10px 20px; background: #1d1d1d; color: #fff;
 }
 .topbar h1 { font-size: 18px; margin: 0; }
+.topbar .app-ver { font-size: 12px; font-weight: normal; color: #999; margin-left: 4px; }
 .topbar .sub { color: #bbb; font-size: 13px; }
 
 .layout { flex: 1; display: flex; min-height: 0; }

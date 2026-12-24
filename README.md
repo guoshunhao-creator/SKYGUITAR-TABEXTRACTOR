@@ -60,7 +60,7 @@ cd ~/GuitarTabExtract
 
 Then open http://127.0.0.1:8765 in your browser.
 
-**3. Upgrade**: run the install command from step 1 again. Your videos, scores, subtitles and settings are kept.
+**3. Upgrade**: stop the server with `./stop.sh`, then run the install command from step 1 again to update to the latest release. Your videos, scores, subtitles and settings are kept. The current version is shown next to the title in the top-left of the web page and on the first line of the startup log. What changed in each version: [Releases](https://github.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/releases).
 
 **4. (Optional) Video Subtitles**: to create subtitles, sign up for free at [console.groq.com/keys](https://console.groq.com/keys), create an API key and enter it as **Groq API Key** under **⚙ Settings** in the web page. Skip this if you only use the other features.
 
@@ -252,7 +252,7 @@ All of these files and folders are listed in `.gitignore`, so they never go into
 
 1. Checks for / installs the Xcode Command Line Tools (for `git`) and [Homebrew](https://brew.sh). The first Homebrew install asks for your login password.
 2. Installs **Python 3.11+**, **ffmpeg** and **deno** with Homebrew. The Python that ships with macOS is too old; deno is the JavaScript runtime yt-dlp needs to download YouTube videos (skipped if node is installed).
-3. Clones the project into `~/GuitarTabExtract`, or updates it if it is already there.
+3. Clones the project into `~/GuitarTabExtract` and checks out the **latest release** (the highest `vX.Y.Z` tag), or updates an existing copy to it. It prints the installed version at the end.
 4. Creates a `.venv` virtual environment and installs `requirements.txt`; on the first install it creates `llm.local.json` from `llm.example.json`.
 
 It is safe to run again: anything already installed is skipped, and your data, settings and Groq API key are kept.
@@ -261,6 +261,13 @@ To install somewhere else, set `GTE_DIR`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_DIR=~/Apps/GuitarTab bash
+```
+
+To install a specific version, or the latest development code (may be unstable), set `GTE_VERSION`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_VERSION=v0.3.0 bash   # a specific version
+curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_VERSION=main bash     # latest development code
 ```
 
 ### Already cloned with git

@@ -16,6 +16,7 @@ import mimetypes
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -101,6 +102,20 @@ PDF_FACTORY_DEFAULTS = {
     "per_page": 0,
     "dpi": 200.0,
 }
+
+def _app_version() -> str:
+    """当前版本：取自 git 标签（如 v0.3.0；标签之后又有提交时为 v0.3.0-5-gabc1234）。"""
+    try:
+        r = subprocess.run(["git", "-C", str(ROOT), "describe", "--tags", "--always"],
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
+APP_VERSION = _app_version()
 
 app = FastAPI(title="GuitarTabExtract")
 executor = ThreadPoolExecutor(max_workers=2)
@@ -2486,6 +2501,11 @@ def sub_llm_test() -> dict:
     return {"ok": True, "result": zh[0], "log": logs}
 
 
+@app.get("/api/version")
+def get_version() -> dict:
+    return {"version": APP_VERSION}
+
+
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 
@@ -2501,6 +2521,7 @@ def main() -> None:
     SETTINGS["cookies_from_browser"] = args.cookies_from_browser
     if args.video_dir:
         DEFAULT_VIDEO_DIR = Path(args.video_dir).expanduser().resolve()
+    print(f"GuitarTabExtract {APP_VERSION or '（版本未知）'}")
     print(f"视频保存目录：{_video_root()}")
 
     if not _find_exe("ffmpeg"):

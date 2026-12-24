@@ -60,7 +60,7 @@ cd ~/GuitarTabExtract
 
 启动后在浏览器访问 http://127.0.0.1:8765 。
 
-**3. 升级**：再执行一次第 1 步的安装命令即可，已有的视频、曲谱、字幕和设置不受影响。
+**3. 升级**：先 `./stop.sh` 停止服务，再执行一次第 1 步的安装命令，就会更新到最新发布版本。已有的视频、曲谱、字幕和设置不受影响。当前版本号显示在网页左上角标题旁，启动日志第一行也会打印。查看各版本的更新内容：[Releases](https://github.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/releases)。
 
 **4. （可选）视频配音**：要生成字幕，先到 [console.groq.com/keys](https://console.groq.com/keys) 免费注册并创建一个 API Key，填到网页右上角 **⚙ 设置** 的 **Groq API Key** 里。只用其他功能可以跳过这一步。
 
@@ -250,7 +250,7 @@ cd ~/GuitarTabExtract
 
 1. 检查 / 安装 Xcode 命令行工具（提供 `git`）和 [Homebrew](https://brew.sh)。首次安装 Homebrew 需要输入本机登录密码。
 2. 用 Homebrew 安装 **Python 3.11+**、**ffmpeg** 和 **deno**。macOS 自带的 Python 版本太旧，所以要另装；deno 是下载 YouTube 视频时 yt-dlp 需要的 JavaScript 运行环境（已装了 node 时跳过）。
-3. 把项目下载到 `~/GuitarTabExtract`；目录已存在就更新到最新版。
+3. 把项目下载到 `~/GuitarTabExtract`，并切换到**最新发布版本**（版本号最大的 `vX.Y.Z` 标签）；目录已存在就更新过去。结束时会显示安装的版本号。
 4. 创建 `.venv` 虚拟环境，并安装 `requirements.txt` 中的依赖；第一次安装时以 `llm.example.json` 为模板生成 `llm.local.json`。
 
 重复执行是安全的，已安装的部分会跳过，已有的数据、设置和 Groq API Key 都会保留。
@@ -259,6 +259,13 @@ cd ~/GuitarTabExtract
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_DIR=~/Apps/GuitarTab bash
+```
+
+想安装某个指定版本，或开发中的最新代码（可能不稳定），用 `GTE_VERSION` 指定：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_VERSION=v0.3.0 bash   # 指定版本
+curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | GTE_VERSION=main bash     # 开发中的最新代码
 ```
 
 ### 已经用 git clone 下载了项目

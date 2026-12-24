@@ -1015,4 +1015,7 @@ $("#side-toggle").addEventListener("click", () => {
 });
 applySidebar(localStorage.getItem("gte-side-collapsed") === "1");
 
+api("/api/version").then((v) => {
+  if (v.version) { $("#app-version").textContent = v.version; $("#app-version").title = `当前版本 ${v.version}`; }
+}).catch(() => {});
 loadChannel().catch((err) => { $("#channel-info").textContent = `读取失败：${err.message}`; });
