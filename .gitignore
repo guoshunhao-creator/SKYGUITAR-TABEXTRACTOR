@@ -4,6 +4,7 @@
 /library/
 /downloadedVideo/
 /savedScores/
+/downloads/
 .panel_probe_*/
 .pdf_frames_*/
 

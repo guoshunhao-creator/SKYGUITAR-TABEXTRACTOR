@@ -46,6 +46,8 @@ LIBRARY = Path(os.environ.get("GTE_LIBRARY") or (ROOT / "library")).expanduser()
 DEFAULT_VIDEO_DIR = Path(os.environ.get("GTE_VIDEO_DIR") or (ROOT / "downloadedVideo")).expanduser()
 # 保存曲谱 PDF（“我的曲谱”）目录的缺省值，可用环境变量 GTE_SCORE_DIR 修改；网页“设置”里改过之后以设置为准
 DEFAULT_SCORE_DIR = Path(os.environ.get("GTE_SCORE_DIR") or (ROOT / "savedScores")).expanduser()
+# “视频下载”页面（任意 YouTube / Bilibili 链接）的保存目录缺省值，与 SKY GUITAR 视频目录分开设置
+DEFAULT_DL_DIR = Path(os.environ.get("GTE_DL_DIR") or (ROOT / "downloads")).expanduser()
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_CHANNEL = "https://www.youtube.com/@SkyGuitar/videos"
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -77,6 +79,7 @@ DEFAULT_USER_SETTINGS = {
     "resolution": "720",
     "video_dir": None,
     "score_dir": None,
+    "dl_dir": None,
     "port": DEFAULT_PORT,
     "cookies_browser": "",
     "pdf_defaults": None,  # 用户“保存为默认”的 PDF 排版参数；None 表示用 PDF_FACTORY_DEFAULTS
@@ -162,6 +165,12 @@ def _score_root() -> Path:
     """当前的曲谱保存目录。"""
     custom = _user_settings().get("score_dir")
     return Path(custom).expanduser() if custom else DEFAULT_SCORE_DIR
+
+
+def _dl_root() -> Path:
+    """“视频下载”页面的保存目录。"""
+    custom = _user_settings().get("dl_dir")
+    return Path(custom).expanduser() if custom else DEFAULT_DL_DIR
 
 
 def _downloads_file() -> Path:
@@ -733,6 +742,46 @@ def delete_video_file(video_id: str) -> dict:
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- 打开次数（“查看热度”排序）
+# library/views.json 记录 {"video:ID" / "score:ID" / "pair:曲谱ID": {"count": 次数, "last": 时间}}
+
+VIEW_KINDS = ("video", "score", "pair")
+_views_lock = threading.Lock()
+
+
+def _views_file() -> Path:
+    return LIBRARY / "views.json"
+
+
+def _load_views() -> dict[str, dict]:
+    data = _read_json(_views_file(), {})
+    return data if isinstance(data, dict) else {}
+
+
+def _view_count(views: dict, kind: str, item_id: str) -> int:
+    rec = views.get(f"{kind}:{item_id}")
+    return int(rec.get("count", 0)) if isinstance(rec, dict) else 0
+
+
+@app.post("/api/views/{kind}/{item_id}")
+def add_view(kind: str, item_id: str) -> dict:
+    """在列表里打开一次视频 / 曲谱 / 视频+曲谱，次数加一。"""
+    if kind not in VIEW_KINDS:
+        raise HTTPException(400, "无效的类型")
+    if kind == "video":
+        _check_id(item_id)
+    else:
+        _check_score_id(item_id)
+    with _views_lock:
+        views = _load_views()
+        key = f"{kind}:{item_id}"
+        rec = views.get(key) if isinstance(views.get(key), dict) else {}
+        rec = {"count": int(rec.get("count", 0)) + 1, "last": time.time()}
+        views[key] = rec
+        _write_json(_views_file(), views)
+    return rec
+
+
 @app.get("/api/downloads")
 def list_downloads() -> dict:
     """下载列表：保存目录与已下载的视频（文件不存在的记录会被清除）。"""
@@ -743,6 +792,7 @@ def list_downloads() -> dict:
             if d.name not in known and VIDEO_ID_RE.match(d.name):
                 _find_video_file(d.name)  # 旧位置的视频会被登记
     items = []
+    views = _load_views()
     by_video = {v: s for s, v in _effective_links().items()}
     for vid, entry in sorted(_load_downloads().items(), key=lambda kv: kv[1].get("downloaded_at") or 0, reverse=True):
         if _find_video_file(vid):
@@ -755,6 +805,7 @@ def list_downloads() -> dict:
                     "thumbnail": meta.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                     "status": _video_status(vid),
                     "linked_score": _score_brief(by_video[vid]) if vid in by_video else None,
+                    "views": _view_count(views, "video", vid),
                 }
             )
     return {"video_dir": str(_video_root()), "videos": items}
@@ -773,6 +824,8 @@ def get_settings() -> dict:
         "default_video_dir": str(DEFAULT_VIDEO_DIR),
         "score_dir": str(_score_root()),
         "default_score_dir": str(DEFAULT_SCORE_DIR),
+        "dl_dir": str(_dl_root()),
+        "default_dl_dir": str(DEFAULT_DL_DIR),
         "port": cur["port"],
         "default_port": DEFAULT_PORT,
         "running_port": SETTINGS.get("running_port"),
@@ -786,6 +839,7 @@ class SettingsBody(BaseModel):
     resolution: str
     video_dir: str | None = None
     score_dir: str | None = None
+    dl_dir: str | None = None
     port: int | None = None
     cookies_browser: str | None = None
 
@@ -829,6 +883,7 @@ def put_settings(body: SettingsBody) -> dict:
     new["resolution"] = body.resolution
     new["video_dir"] = _check_dir_setting(body.video_dir, DEFAULT_VIDEO_DIR, "视频保存目录")
     new["score_dir"] = _check_dir_setting(body.score_dir, DEFAULT_SCORE_DIR, "曲谱保存目录")
+    new["dl_dir"] = _check_dir_setting(body.dl_dir, DEFAULT_DL_DIR, "视频下载目录")
     if body.port is not None:
         if not 1024 <= body.port <= 65535:
             raise HTTPException(400, "端口号请填写 1024～65535 之间的数字")
@@ -1147,9 +1202,11 @@ def save_score(video_id: str, body: SaveScoreBody) -> dict:
 def list_scores() -> dict:
     items = [s for vid in list(_load_scores()) if (s := _find_score(vid))]
     links = _effective_links()
+    views = _load_views()
     for it in items:
         vid = links.get(it["id"])
         it["linked_video"] = _video_brief(vid) if vid else None
+        it["views"] = _view_count(views, "score", it["id"])
     items.sort(key=lambda e: e.get("saved_at") or 0, reverse=True)
     return {"score_dir": str(_score_root()), "scores": items}
 
@@ -1292,10 +1349,11 @@ def _score_brief(score_id: str) -> dict | None:
 def list_links() -> dict:
     """所有已连接的“视频 + 曲谱”。"""
     pairs = []
+    views = _load_views()
     for sid, vid in _effective_links().items():
         sc = _score_brief(sid)
         if sc:
-            pairs.append({"score": sc, "video": _video_brief(vid)})
+            pairs.append({"score": sc, "video": _video_brief(vid), "views": _view_count(views, "pair", sid)})
     pairs.sort(key=lambda p: p["score"].get("saved_at") or 0, reverse=True)
     return {"pairs": pairs}
 
@@ -1534,6 +1592,406 @@ def enhance_save(eid: str, body: SaveScoreBody) -> dict:
     title = (body.title or "").strip() or Path(meta.get("name") or "score").stem
     extra = {"source": "pdf", "source_name": meta.get("name"), "thumbnail": f"/api/enhance/{eid}/thumb/1?w=320&src=result"}
     return _store_score(f"pdf_{eid}", src, title, extra)
+
+# ---------------------------------------------------------------- 视频下载（任意 YouTube / Bilibili 链接）
+# 与 SKY GUITAR 曲目分开：文件保存到 _dl_root()，记录在 library/dl_history.json。
+
+DL_ID_RE = re.compile(r"^dl_[0-9a-f]{12}$")
+DL_SITES = {
+    "youtube": ("YouTube", ("youtube.com", "youtu.be", "youtube-nocookie.com")),
+    "bilibili": ("Bilibili", ("bilibili.com", "b23.tv", "bilibili.tv")),
+}
+# 下载格式：“best”（尽可能高）、“audio”（只要音频），或数字（画面高度，如 "1080"），由解析结果给出
+DL_FORMAT_RE = re.compile(r"^(best|audio|\d{3,4})$")
+
+
+def _dl_format_label(fmt_key: str) -> str:
+    if fmt_key == "best":
+        return "视频 · 尽可能高"
+    if fmt_key == "audio":
+        return "只要音频"
+    return f"视频 · {fmt_key}p"
+
+
+def _probe_formats(info: dict) -> dict:
+    """从 yt-dlp 的解析结果整理出可选的分辨率（每个高度一项）和音频选项。"""
+    fmts = info.get("formats") or []
+
+    def size(f: dict) -> float | None:
+        v = f.get("filesize") or f.get("filesize_approx")
+        if v:
+            return float(v)
+        if f.get("tbr") and info.get("duration"):
+            return f["tbr"] * 1000 / 8 * info["duration"]
+        return None
+
+    audios = [f for f in fmts if f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")]
+    best_audio = max(audios, key=lambda f: f.get("abr") or f.get("tbr") or 0, default=None)
+    audio_size = size(best_audio) if best_audio else None
+    by_h: dict[int, dict] = {}
+    for f in fmts:
+        h = f.get("height")
+        if not h or f.get("vcodec") in (None, "none"):
+            continue
+        # 竖屏视频以短边为准（如 1080x1920 记为 1080p）
+        w = f.get("width") or 0
+        key = min(h, w) if w else h
+        cur = by_h.get(key)
+        if cur is None or (f.get("tbr") or 0) > (cur.get("tbr") or 0):
+            by_h[key] = f
+    options = []
+    for h in sorted(by_h, reverse=True):
+        f = by_h[h]
+        vs = size(f)
+        has_audio = f.get("acodec") not in (None, "none")
+        total = (vs or 0) + (0 if has_audio else (audio_size or 0)) if vs else None
+        fps = f.get("fps")
+        options.append(
+            {
+                "value": str(h),
+                "height": h,
+                "label": f"{h}p" + (f"{round(fps)}" if fps and fps > 30 else ""),
+                "size": total,
+                "ext": "mp4",
+            }
+        )
+    if best_audio:
+        options.append(
+            {"value": "audio", "height": None, "label": "只要音频", "size": audio_size, "ext": best_audio.get("ext") or "m4a"}
+        )
+    if not options:
+        options.append({"value": "best", "height": None, "label": "默认格式", "size": None, "ext": info.get("ext") or "mp4"})
+    return {"options": options}
+dl_executor = ThreadPoolExecutor(max_workers=2)  # 不占用提取谱面的线程
+_dl_hist_lock = threading.Lock()
+
+
+def _dl_history_file() -> Path:
+    return LIBRARY / "dl_history.json"
+
+
+def _dl_history() -> dict[str, dict]:
+    data = _read_json(_dl_history_file(), {})
+    return data if isinstance(data, dict) else {}
+
+
+def _dl_update(dl_id: str, patch: dict | None) -> None:
+    with _dl_hist_lock:
+        hist = _dl_history()
+        if patch is None:
+            hist.pop(dl_id, None)
+        else:
+            hist[dl_id] = {**hist.get(dl_id, {}), **patch}
+        _write_json(_dl_history_file(), hist)
+
+
+def _dl_site(url: str) -> str | None:
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).hostname or "").lower()
+    for key, (_, domains) in DL_SITES.items():
+        if any(host == d or host.endswith("." + d) for d in domains):
+            return key
+    return None
+
+
+def _dl_check(dl_id: str) -> str:
+    if not DL_ID_RE.match(dl_id):
+        raise HTTPException(400, "无效的下载记录 ID")
+    return dl_id
+
+
+def _dl_file(entry: dict) -> Path | None:
+    path = entry.get("path")
+    if path and Path(path).is_file():
+        return Path(path)
+    return None
+
+
+def _dl_view(dl_id: str, entry: dict) -> dict:
+    f = _dl_file(entry)
+    return {
+        "id": dl_id,
+        **{k: entry.get(k) for k in ("url", "site", "format", "title", "uploader", "duration", "thumbnail", "created_at", "finished_at", "resolution")},
+        "site_label": DL_SITES.get(entry.get("site") or "", ("",))[0],
+        "format_label": _dl_format_label(entry.get("format") or "best"),
+        "file": f.name if f else entry.get("file"),
+        "path": str(f) if f else entry.get("path"),
+        "exists": f is not None,
+        "size": f.stat().st_size if f else entry.get("size"),
+        "job": _job_view(dl_id),
+        # 没有任务在跑、文件也不在：上次出错，或服务重启时被中断
+        "state": "done" if f else ("error" if entry.get("state") == "error" else "interrupted"),
+        "error": entry.get("error"),
+    }
+
+
+def _dl_format_spec(fmt_key: str) -> str:
+    if fmt_key == "audio":
+        return "ba[ext=m4a]/ba/b"
+    if fmt_key == "best" or not fmt_key.isdigit():
+        return "bv*+ba/b"
+    h = int(fmt_key)
+    # 先要求正好这个高度（竖屏视频按宽度），找不到时退回不超过它的最高画质
+    exact = f"[height={h}]"
+    exact_w = f"[width={h}]"
+    upto = f"[height<={h}]"
+    return (
+        f"bv*{exact}[vcodec^=avc1]+ba[ext=m4a]/bv*{exact}+ba/b{exact}/"
+        f"bv*{exact_w}+ba/b{exact_w}/"
+        f"bv*{upto}+ba/b{upto}/bv*+ba/b"
+    )
+
+
+def _do_general_download(dl_id: str, url: str, fmt_key: str, log, progress) -> None:
+    import yt_dlp
+
+    entry = _dl_history().get(dl_id, {})
+    target = _dl_root()
+    target.mkdir(parents=True, exist_ok=True)
+    label = _dl_format_label(fmt_key)
+    tmp_prefix = f".{dl_id}"
+    for old in target.glob(tmp_prefix + ".*"):
+        old.unlink(missing_ok=True)
+
+    def hook(d: dict) -> None:
+        if d.get("status") == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            got = d.get("downloaded_bytes", 0)
+            if total:
+                progress(got / total)
+                JOBS[dl_id]["message"] = f"下载中：{got / 1e6:.1f} / {total / 1e6:.1f} MB"
+            else:
+                JOBS[dl_id]["message"] = f"下载中：{got / 1e6:.1f} MB"
+        elif d.get("status") == "finished":
+            JOBS[dl_id]["message"] = "下载完成，正在合并 / 整理文件……"
+
+    opts = _ydl_opts(
+        format=_dl_format_spec(fmt_key),
+        outtmpl=str(target / (tmp_prefix + ".%(ext)s")),
+        noplaylist=True,
+        progress_hooks=[hook],
+        logger=_YdlLog(log),
+    )
+    if fmt_key != "audio":
+        opts["merge_output_format"] = "mp4"
+    ffmpeg = _find_exe("ffmpeg")
+    if ffmpeg:
+        opts["ffmpeg_location"] = ffmpeg
+    else:
+        log("警告：没有找到 ffmpeg，画面和声音无法合并成一个 mp4")
+    if entry.get("site") == "youtube":
+        rts = ", ".join(f"{k}（{v['path']}）" for k, v in opts.get("js_runtimes", {}).items())
+        log(f"JavaScript 运行环境：{rts or '未找到 deno / node，YouTube 可能拒绝下载'}")
+    log(f"开始下载（{label}）到 {target} ……")
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+    if info.get("_type") == "playlist" and info.get("entries"):
+        info = next((e for e in info["entries"] if e), info)
+    title = info.get("title") or entry.get("title") or dl_id
+    done = [p for p in target.glob(tmp_prefix + ".*") if p.is_file() and p.suffix not in {".part", ".ytdl"}]
+    if not done:
+        raise RuntimeError("下载结束但没有找到文件")
+    tmp = max(done, key=lambda p: p.stat().st_size)
+    ext = tmp.suffix.lstrip(".") or "mp4"
+    base = _safe_filename(title)
+    final = target / f"{base}.{ext}"
+    if final.exists():
+        final = target / f"{base} [{info.get('id') or dl_id}].{ext}"
+    n = 2
+    while final.exists():
+        final = target / f"{base} ({n}).{ext}"
+        n += 1
+    tmp.replace(final)
+    for left in target.glob(tmp_prefix + ".*"):
+        left.unlink(missing_ok=True)
+    w, h = info.get("width"), info.get("height")
+    _dl_update(
+        dl_id,
+        {
+            "title": title,
+            "uploader": info.get("uploader") or info.get("channel"),
+            "duration": info.get("duration"),
+            "thumbnail": info.get("thumbnail") or entry.get("thumbnail"),
+            "file": final.name,
+            "path": str(final),
+            "size": final.stat().st_size,
+            "resolution": f"{w}x{h}" if w and h else None,
+            "finished_at": time.time(),
+        },
+    )
+    log(f"下载完成：{final}（{final.stat().st_size / 1e6:.1f} MB）")
+
+
+def _submit_dl(dl_id: str, url: str, fmt_key: str) -> None:
+    """与 _start_job 相同的任务记录，但放进单独的线程池。"""
+    job = {
+        "step": "download",
+        "state": "running",
+        "progress": 0.0,
+        "message": "排队中……",
+        "log": [],
+        "started": time.time(),
+        "finished": None,
+    }
+    with _lock:
+        old = JOBS.get(dl_id)
+        if old and old["state"] == "running":
+            raise HTTPException(409, "这个链接正在下载")
+        JOBS[dl_id] = job
+
+    def log(msg: str) -> None:
+        job["log"] = (job["log"] + [msg])[-200:]
+        job["message"] = msg
+
+    def progress(value: float) -> None:
+        job["progress"] = max(0.0, min(1.0, float(value)))
+
+    def run() -> None:
+        try:
+            _do_general_download(dl_id, url, fmt_key, log=log, progress=progress)
+            job["state"] = "done"
+            job["progress"] = 1.0
+        except Exception as exc:  # noqa: BLE001
+            job["state"] = "error"
+            log(f"出错：{exc}")
+            hint = _error_hint(str(exc))
+            if hint:
+                log(f"提示：{hint}")
+            elif "bilibili" in url or "b23.tv" in url:
+                log("提示：Bilibili 的高清 / 会员视频需要登录，可在“设置”里选择已登录 Bilibili 的浏览器 cookies 后重试。")
+            traceback.print_exc()
+        finally:
+            job["finished"] = time.time()
+            _dl_update(dl_id, {"state": job["state"], "error": job["message"] if job["state"] == "error" else None})
+
+    dl_executor.submit(run)
+
+
+class DlBody(BaseModel):
+    url: str
+    format: str = "best"
+    title: str | None = None
+    thumbnail: str | None = None
+    duration: float | None = None
+    uploader: str | None = None
+
+
+class DlProbeBody(BaseModel):
+    url: str
+
+
+def _check_dl_url(url: str) -> str:
+    url = url.strip()
+    if not re.match(r"^https?://", url, re.I) or not _dl_site(url):
+        raise HTTPException(400, f"只支持 YouTube 和 Bilibili 的链接（以 http:// 或 https:// 开头）：{url}")
+    return url
+
+
+@app.post("/api/dl/probe")
+def dl_probe(body: DlProbeBody) -> dict:
+    """先解析链接：标题、时长、缩略图和可下载的分辨率，不下载。"""
+    import yt_dlp
+
+    url = _check_dl_url(body.url)
+    msgs: list[str] = []
+    try:
+        with yt_dlp.YoutubeDL(_ydl_opts(noplaylist=True, extract_flat="in_playlist", logger=_YdlLog(msgs.append))) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:  # noqa: BLE001 — 错误显示在页面上
+        msg = re.sub(r"\x1b\[[0-9;]*m", "", str(exc))
+        hint = _error_hint(msg)
+        if not hint and _dl_site(url) == "bilibili":
+            hint = "Bilibili 的会员 / 付费视频需要登录：在“设置”里选择已登录 Bilibili 的浏览器 cookies 后重试。"
+        raise HTTPException(400, f"解析失败：{msg}" + (f"\n提示：{hint}" if hint else "")) from exc
+    if info.get("_type") in ("playlist", "multi_video") or (not info.get("formats") and info.get("entries")):
+        raise HTTPException(400, "这是播放列表 / 合集链接，请打开其中一个视频，复制它的链接再解析")
+    return {
+        "url": url,
+        "site": _dl_site(url),
+        "site_label": DL_SITES[_dl_site(url)][0],
+        "title": info.get("title") or url,
+        "uploader": info.get("uploader") or info.get("channel"),
+        "duration": info.get("duration"),
+        "thumbnail": info.get("thumbnail"),
+        **_probe_formats(info),
+    }
+
+
+@app.get("/api/dl")
+def dl_list() -> dict:
+    hist = sorted(_dl_history().items(), key=lambda kv: kv[1].get("created_at") or 0, reverse=True)
+    return {
+        "dl_dir": str(_dl_root()),
+        "items": [_dl_view(k, v) for k, v in hist],
+    }
+
+
+@app.post("/api/dl")
+def dl_start(body: DlBody) -> dict:
+    """按解析时选定的格式下载一个链接。"""
+    if not DL_FORMAT_RE.match(body.format):
+        raise HTTPException(400, "无效的下载格式")
+    url = _check_dl_url(body.url)
+    dl_id = "dl_" + os.urandom(6).hex()
+    _dl_update(
+        dl_id,
+        {
+            "url": url,
+            "site": _dl_site(url),
+            "format": body.format,
+            "title": (body.title or "").strip() or url,
+            "thumbnail": body.thumbnail,
+            "duration": body.duration,
+            "uploader": body.uploader,
+            "created_at": time.time(),
+            "state": "running",
+        },
+    )
+    _submit_dl(dl_id, url, body.format)
+    return {"id": dl_id}
+
+
+@app.post("/api/dl/{dl_id}/retry")
+def dl_retry(dl_id: str) -> dict:
+    entry = _dl_history().get(_dl_check(dl_id))
+    if not entry:
+        raise HTTPException(404, "记录不存在")
+    fmt = entry.get("format") or "best"
+    _submit_dl(dl_id, entry["url"], fmt if DL_FORMAT_RE.match(fmt) else "best")
+    _dl_update(dl_id, {"state": "running", "error": None})
+    return {"ok": True}
+
+
+@app.get("/api/dl/{dl_id}/file")
+def dl_file(dl_id: str, download: bool = False) -> FileResponse:
+    entry = _dl_history().get(_dl_check(dl_id))
+    f = _dl_file(entry or {})
+    if not f:
+        raise HTTPException(404, "文件不存在（可能已被移动或删除）")
+    return FileResponse(
+        f,
+        media_type=mimetypes.guess_type(f.name)[0] or "application/octet-stream",
+        filename=f.name,
+        content_disposition_type="attachment" if download else "inline",
+    )
+
+
+@app.delete("/api/dl/{dl_id}")
+def dl_delete(dl_id: str, delete_file: bool = False) -> dict:
+    """删除记录；delete_file=true 时同时删除下载的文件。"""
+    _dl_check(dl_id)
+    job = JOBS.get(dl_id)
+    if job and job["state"] == "running":
+        raise HTTPException(409, "正在下载，完成后再删除")
+    entry = _dl_history().get(dl_id)
+    if entry and delete_file:
+        f = _dl_file(entry)
+        if f:
+            f.unlink()
+    _dl_update(dl_id, None)
+    JOBS.pop(dl_id, None)
+    return {"ok": True}
 
 
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")

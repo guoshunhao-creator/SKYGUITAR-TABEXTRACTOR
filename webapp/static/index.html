@@ -12,6 +12,10 @@
     <h1>🎸 GuitarTabExtract</h1>
     <span class="sub">从 SKY GUITAR 视频提取可打印的吉他谱</span>
     <nav class="modes">
+      <button id="btn-dl" class="dl-btn" title="下载 YouTube / Bilibili 视频">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M11 3h2v9.17l3.59-3.58L18 10l-6 6-6-6 1.41-1.41L11 12.17zM5 18h14v2H5z"/></svg>
+        视频下载
+      </button>
       <button class="mode active" data-mode="video">视频提取曲谱</button>
       <button class="mode" data-mode="enhance">PDF 清晰化</button>
     </nav>
@@ -41,6 +45,10 @@
       <label class="field">曲谱保存目录
         <input id="set-score-dir" placeholder="完整路径">
         <span class="muted">缺省：<code id="set-default-score-dir"></code>（留空即使用缺省目录）。更改后新保存的曲谱放到新目录，已保存的曲谱仍留在原处，照常可用。</span>
+      </label>
+      <label class="field">“视频下载”页面的保存目录
+        <input id="set-dl-dir" placeholder="完整路径">
+        <span class="muted">缺省：<code id="set-default-dl-dir"></code>（留空即使用缺省目录）。只用于右上角“视频下载”页面下载的 YouTube / Bilibili 视频，和上面 SKY GUITAR 的视频保存目录分开。</span>
       </label>
       <label class="field">下载时使用浏览器 cookies
         <select id="set-cookies"></select>
@@ -74,6 +82,10 @@
         <div class="side-tools">
           <span id="channel-info" class="muted"></span>
           <button id="refresh-btn" class="small">刷新频道列表</button>
+          <span id="sort-bar" class="sort-bar hidden">
+            <button id="sort-btn" class="small ghost" aria-haspopup="menu" title="选择排序方式"></button>
+            <div id="sort-menu" class="sort-menu hidden" role="menu"></div>
+          </span>
         </div>
         <details class="add-url">
           <summary>按链接添加其他视频</summary>
@@ -347,6 +359,38 @@
     </div>
   </main>
 
+  <!-- 视频下载：任意 YouTube / Bilibili 链接 -->
+  <main id="dl-mode" class="enhance dl-page hidden">
+    <div class="step">
+      <div class="step-title"><span class="num">↓</span>视频下载<span class="badge">支持 YouTube、Bilibili</span></div>
+      <div class="step-body">
+        <form id="dl-form" class="dl-form">
+          <textarea id="dl-url" rows="3" placeholder="粘贴视频链接，例如 https://www.youtube.com/watch?v=… 或 https://www.bilibili.com/video/BV…&#10;一次解析多个时每行一个链接" spellcheck="false"></textarea>
+          <div class="row">
+            <button type="submit" id="dl-start">解析链接</button>
+            <span class="muted">先读取视频信息和可下载的分辨率，选好后再下载。</span>
+            <span id="dl-error" class="error hidden"></span>
+          </div>
+        </form>
+        <ul id="dl-probe" class="dl-list dl-probe"></ul>
+        <div id="dl-probe-tools" class="row hidden">
+          <button id="dl-all" class="small">全部下载</button>
+          <button id="dl-clear" class="small ghost">清空解析结果</button>
+        </div>
+        <p class="muted">保存到：<code id="dl-dir"></code>（在右上角“设置”里修改，和 SKY GUITAR 视频目录分开）。
+          Bilibili 不登录时一般最高 480p～720p，要更高清晰度可在“设置”里选择已登录 Bilibili 的浏览器 cookies。</p>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-title">下载记录<span class="badge" id="dl-count"></span></div>
+      <div class="step-body">
+        <ul id="dl-list" class="dl-list"></ul>
+        <p id="dl-empty" class="muted">还没有下载记录。</p>
+        <video id="dl-player" class="player hidden" controls preload="metadata"></video>
+      </div>
+    </div>
+  </main>
+
   <!-- 选择要连接的视频 / 曲谱 -->
   <dialog id="link-dlg" class="dialog">
     <div class="link-dlg">
@@ -361,5 +405,6 @@
   <script src="app.js"></script>
   <script src="links.js"></script>
   <script src="enhance.js"></script>
+  <script src="dl.js"></script>
 </body>
 </html>

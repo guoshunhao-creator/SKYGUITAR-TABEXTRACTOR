@@ -18,6 +18,9 @@ document.querySelectorAll(".mode").forEach((btn) => btn.addEventListener("click"
   const isEnh = btn.dataset.mode === "enhance";
   $("#video-mode").classList.toggle("hidden", isEnh);
   $("#enhance-mode").classList.toggle("hidden", !isEnh);
+  $("#dl-mode").classList.add("hidden");
+  $("#btn-dl").classList.remove("active");
+  $("#dl-player").pause();
   if (isEnh) {
     $("#player").pause();
     $("#audio").pause();

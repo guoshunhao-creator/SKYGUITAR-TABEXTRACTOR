@@ -8,6 +8,7 @@ A small guitar-score tool that runs on your own machine and is used from the bro
 - **PDF Enhance**: makes blurry score PDFs stitched together from screenshots readable. It removes blue boxes, colour highlights and grey backgrounds, upscales to 300 DPI and produces clean black-and-white pages. You can process just a few pages.
 - **My Videos / My Scores**: everything you downloaded or saved is listed, survives restarts, and can be viewed, printed or deleted at any time.
 - **Video + Score**: link a score to a video, then watch the performance while reading the score. You can slow the video down to practise along.
+- **Video Download**: paste a YouTube or Bilibili link to download the video to your machine. Its folder is set separately from the SKY GUITAR video folder.
 
 > ⚠️ The install and start scripts **currently support macOS only** (Apple Silicon / Intel). On other systems, see [Manual setup](#manual-setup-other-systems-untested).
 >
@@ -24,6 +25,7 @@ A small guitar-score tool that runs on your own machine and is used from the bro
   - [PDF Enhance](#pdf-enhance)
   - [My Videos and My Scores](#my-videos-and-my-scores)
   - [Video + Score: watch while you read](#video--score-watch-while-you-read)
+  - [Video Download: YouTube / Bilibili](#video-download-youtube--bilibili)
   - [Settings](#settings)
   - [Where data is stored](#where-data-is-stored)
 - [Installation & Startup Details](#-installation--startup-details)
@@ -70,7 +72,8 @@ Then open http://127.0.0.1:8765 in your browser.
 | --- | --- |
 | Top: **Video → Score (视频提取曲谱) / PDF Enhance (PDF 清晰化)** | Switch between the two tools |
 | Top right: **⚙ gear** | Settings (resolution, folders, port, cookies) |
-| Left: four tabs | **Channel (频道曲目)**, **My Videos (我的视频)**, **My Scores (我的曲谱)**, **Video + Score (视频+曲谱)**. Each tab keeps its own search text and scroll position |
+| Top: **Video Download (视频下载)**, left of Video → Score | Opens the download page for YouTube / Bilibili links; click **Video → Score** or **PDF Enhance** at the top to go back |
+| Left: four tabs | **Channel (频道曲目)**, **My Videos (我的视频)**, **My Scores (我的曲谱)**, **Video + Score (视频+曲谱)**. Each tab keeps its own search text and scroll position. The last three have a **Sort (排序)** button: **by download / creation time (下载时间 / 生成时间)**, **by title (标题)** or **by popularity (查看热度)**, which is how many times you opened the item from the list, counted on this machine only. Pick the current option again to reverse the order. Each tab remembers its choice |
 | The thin **‹ / ›** strip at the list’s right edge | Collapse / expand the left list to give videos and scores more room; the choice is remembered |
 | Right: workspace | After choosing a video, follow steps 1 → 4 |
 
@@ -152,6 +155,28 @@ Use this for PDFs stitched together from video screenshots: blurry text, blue bo
 - **Stacked / side by side (上下排列 / 左右排列)** switches the layout and remembers your choice; narrow windows stack automatically.
 - If the video file has been deleted, a **Download (去下载)** button appears; once it is downloaded again you can watch.
 
+### Video Download: YouTube / Bilibili
+
+Click **Video Download (视频下载)** at the top, to the left of **Video → Score**. Videos downloaded here are kept apart from the SKY GUITAR tracks: they don’t appear in My Videos and go to their own folder.
+
+- **① Analyse the link**: paste a link and press Enter or click **Analyse (解析链接)**. The title, length, thumbnail and **the resolutions actually available** are read first; nothing is downloaded yet. To analyse several, put one link per line (Shift+Enter for a new line).
+  - Supported links: YouTube (`youtube.com`, `youtu.be`) and Bilibili (`bilibili.com`, `b23.tv`). Other sites are rejected.
+  - A video link with a playlist parameter (`watch?v=…&list=…`) downloads just that video; a pure playlist / collection link asks you to use a single video’s link instead; for a multi-part Bilibili video, the part given by `?p=` in the link.
+- **② Choose a resolution and download**: each result has a drop-down listing the resolutions this video really offers (e.g. 2160p, 1080p60, 720p …) with an estimated file size, plus **audio only (只要音频)** in the site’s original format (usually m4a). Pick one and click **Download (下载)**, or **Download all (全部下载)** when several are listed.
+  - The resolution you used last time is preselected; if the video doesn’t have it, the highest one below it is chosen.
+  - Videos are merged into mp4. Sizes are the site’s estimates and may differ slightly.
+  - If analysing fails, the reason is shown and you can click **Retry (重新解析)**; **Remove (移除)** drops a result.
+- **History (下载记录)**: shows title, site, uploader, length, resolution and file size, with a progress bar while downloading. Up to two downloads run at once without slowing down score extraction. For each entry you can:
+  - **Play (播放)** it in the page;
+  - **Save to computer (另存到电脑)**: download another copy through the browser to a place you choose;
+  - **Source page (原网页)**: open the original link;
+  - **Retry (重试)** after an error or an interrupted download;
+  - **Delete (删除)** the entry, optionally together with the file on disk.
+- **Folder**: `downloads/` in the project by default. Change it with **Folder for the Video Download page** in Settings; it is independent of the SKY GUITAR video folder. Files are named by title; on a name clash the video ID or a number is added.
+- **Quality and sign-in**: without signing in, Bilibili usually gives at most 480p–720p. For 1080p and above or members-only videos, set **Use browser cookies for downloads** in Settings to a browser signed in to Bilibili. Do the same when YouTube returns 403 or asks you to sign in (see the [FAQ](#-faq)).
+
+> Only download videos you have the right to keep, for personal study, and follow each site’s terms of service and copyright rules.
+
 ### Settings
 
 Open with the gear icon at the top right. Settings are stored in `library/settings.json`.
@@ -161,6 +186,7 @@ Open with the gear icon at the top right. Settings are stored in `library/settin
 | Download resolution | 720p | Best available, 1080p, 720p or 480p. 720p is enough for panel detection |
 | Video folder | `downloadedVideo/` in the project | Affects new downloads only; existing videos keep working |
 | Score folder | `savedScores/` in the project | Affects newly saved scores only; existing ones keep working |
+| Folder for the Video Download page | `downloads/` in the project | Used only by the **Video Download** page (YouTube / Bilibili links), separate from the SKY GUITAR video folder above; affects new downloads only |
 | Use browser cookies for downloads | Off | If YouTube asks you to confirm you’re not a bot or to sign in, choose the browser you use YouTube in (Chrome, Safari, …) |
 | Web port | 8765 | Takes effect after a restart; `--port` on the command line wins |
 
@@ -172,10 +198,13 @@ All of these are listed in `.gitignore`, so they never go into the repository.
 | --- | --- |
 | `downloadedVideo/` | Downloaded videos (named by title) |
 | `savedScores/` | PDFs in My Scores |
+| `downloads/` | YouTube / Bilibili videos from the **Video Download** page |
 | `library/channel.json` | Channel video list |
 | `library/downloads.json`, `library/scores.json` | Download list, score list |
 | `library/settings.json` | Settings |
 | `library/links.json` | Score–video links (only those you set by hand; video scores are linked automatically) |
+| `library/dl_history.json` | History of the **Video Download** page |
+| `library/views.json` | How many times each video, score and video + score was opened from the list (for sorting by popularity) |
 | `library/videos/<video id>/` | Extracted rows, generated PDF and waveform for each video |
 | `library/enhance/<job id>/` | PDF Enhance working files: a copy of the uploaded file, extracted pages, result |
 | `library/server.log`, `library/server.pid` | Log and process ID when running in the background |
@@ -227,7 +256,7 @@ Server options (you can also start it directly with `.venv/bin/python -m webapp.
 | `--video-dir /path` | Default video folder (or the `GTE_VIDEO_DIR` environment variable) |
 | `--open` | Open the browser after starting |
 
-The `GTE_LIBRARY=/path` environment variable moves the `library/` data folder.
+The `GTE_LIBRARY=/path` environment variable moves the `library/` data folder. `GTE_SCORE_DIR` and `GTE_DL_DIR` set the default score folder and the default folder for the Video Download page (a folder chosen in Settings wins).
 
 ### Requirements
 
@@ -390,6 +419,7 @@ GuitarTabExtract/
 ├── requirements.txt     # Python dependencies
 ├── downloadedVideo/     # Downloaded videos (not in git)
 ├── savedScores/         # My Scores (not in git)
+├── downloads/           # Videos from the Video Download page (not in git)
 ├── library/             # Web UI data (not in git)
 ├── mp4/ · pdf/          # Input / output folders for the command line (not in git)
 └── README.md · README.zh-CN.md

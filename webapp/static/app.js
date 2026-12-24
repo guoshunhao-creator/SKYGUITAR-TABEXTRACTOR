@@ -129,14 +129,14 @@ async function loadChannel() {
 async function loadVideos() {
   const r = await api("/api/downloads");
   state.videos = r.videos;
-  if (state.tab === "videos") $("#channel-info").textContent = `${r.videos.length} 个视频 · 保存在 ${r.video_dir}`;
+  if (state.tab === "videos") setSideInfo(`${r.videos.length} 个视频 · ${baseName(r.video_dir)}`, `保存在 ${r.video_dir}`);
   renderList();
 }
 
 async function loadScores() {
   const r = await api("/api/scores");
   state.scores = r.scores;
-  if (state.tab === "scores") $("#channel-info").textContent = `${r.scores.length} 份曲谱 · 保存在 ${r.score_dir}`;
+  if (state.tab === "scores") setSideInfo(`${r.scores.length} 份曲谱 · ${baseName(r.score_dir)}`, `保存在 ${r.score_dir}`);
   renderList();
 }
 
@@ -156,11 +156,112 @@ function statusTags(st) {
   return tags;
 }
 
+// ------------------------------------------------------------ 排序（我的视频 / 我的曲谱 / 视频+曲谱，各自记住）
+
+const SORT_TIME_LABEL = { videos: "下载时间", scores: "生成时间", pairs: "生成时间" };
+const SORT_FIELDS = {
+  videos: { time: (v) => v.downloaded_at || 0, title: (v) => v.title || v.id, views: (v) => v.views || 0 },
+  scores: { time: (s) => s.saved_at || 0, title: (s) => s.title || s.id, views: (s) => s.views || 0 },
+  pairs: { time: (p) => p.score.saved_at || 0, title: (p) => p.score.title || p.score.id, views: (p) => p.views || 0 },
+};
+const SORT_DEFAULT_DESC = { time: true, title: false, views: true }; // 时间新→旧，标题 A→Z，热度多→少
+const titleCollator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+function sortLabel(tab, key) {
+  return { time: SORT_TIME_LABEL[tab], title: "标题", views: "查看热度" }[key];
+}
+function sortArrow(key, desc) {
+  if (key === "title") return desc ? "Z→A" : "A→Z";
+  if (key === "views") return desc ? "多→少" : "少→多";
+  return desc ? "新→旧" : "旧→新";
+}
+function readSortPrefs() {
+  try { return JSON.parse(localStorage.getItem("gte-sort") || "{}"); } catch (_) { return {}; }
+}
+function sortPref(tab) {
+  const p = readSortPrefs()[tab];
+  return p && SORT_FIELDS[tab] && SORT_FIELDS[tab][p.key] ? p : { key: "time", desc: true };
+}
+function setSortPref(tab, pref) {
+  const all = readSortPrefs();
+  all[tab] = pref;
+  localStorage.setItem("gte-sort", JSON.stringify(all));
+}
+function sortItems(tab, items) {
+  const fields = SORT_FIELDS[tab];
+  if (!fields) return items; // 频道曲目保持频道的发布顺序
+  const { key, desc } = sortPref(tab);
+  const get = fields[key];
+  const byTitle = (a, b) => titleCollator.compare(fields.title(a), fields.title(b));
+  const cmp = key === "title" ? byTitle : (a, b) => get(a) - get(b);
+  return [...items].sort((a, b) => {
+    const r = desc ? -cmp(a, b) : cmp(a, b);
+    return r || byTitle(a, b); // 次数相同时按标题
+  });
+}
+function renderSortBar() {
+  const fields = SORT_FIELDS[state.tab];
+  $("#sort-bar").classList.toggle("hidden", !fields);
+  if (!fields) { closeSortMenu(); return; }
+  const { key, desc } = sortPref(state.tab);
+  $("#sort-btn").textContent = `排序：${sortLabel(state.tab, key)} ${sortArrow(key, desc)} ▾`;
+}
+function openSortMenu() {
+  const menu = $("#sort-menu");
+  const { key, desc } = sortPref(state.tab);
+  menu.innerHTML = "";
+  for (const k of ["time", "title", "views"]) {
+    const on = k === key;
+    const hint = k === "views" ? "（我打开的次数）" : "";
+    menu.append(el("button", {
+      role: "menuitemradio", "aria-checked": String(on), class: on ? "on" : "",
+      // 选当前方式：反转方向；换一种方式：用它的默认方向
+      onclick: () => pickSort({ key: k, desc: on ? !desc : SORT_DEFAULT_DESC[k] }),
+    }, [
+      el("span", { class: "ck", text: on ? "✓" : "" }),
+      el("span", { text: `按${sortLabel(state.tab, k)}${hint}` }),
+      el("span", { class: "dir", text: on ? sortArrow(k, desc) : "" }),
+    ]));
+  }
+  menu.append(el("hr"));
+  menu.append(el("button", { role: "menuitem", onclick: () => pickSort({ key, desc: !desc }) }, [
+    el("span", { class: "ck", text: "⇅" }),
+    el("span", { text: `反转顺序（改为 ${sortArrow(key, !desc)}）` }),
+  ]));
+  menu.classList.remove("hidden");
+}
+function closeSortMenu() {
+  $("#sort-menu").classList.add("hidden");
+}
+function pickSort(pref) {
+  setSortPref(state.tab, pref);
+  closeSortMenu();
+  renderList();
+}
+$("#sort-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if ($("#sort-menu").classList.contains("hidden")) openSortMenu();
+  else closeSortMenu();
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#sort-bar")) closeSortMenu();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSortMenu(); });
+
+// 在列表里打开一次，记一次“查看热度”（只在本机统计）
+function countView(kind, id) {
+  const list = { video: state.videos, score: state.scores, pair: state.pairs }[kind] || [];
+  const item = list.find((x) => (kind === "pair" ? x.score.id : x.id) === id);
+  if (item) item.views = (item.views || 0) + 1;
+  api(`/api/views/${kind}/${encodeURIComponent(id)}`, { method: "POST" }).catch(() => { /* 统计失败不影响使用 */ });
+}
+
 function renderList() {
+  renderSortBar();
   const q = (state.searches[state.tab] || "").trim().toLowerCase();
   const items = { channel: state.channel ? state.channel.videos : [], videos: state.videos, scores: state.scores, pairs: state.pairs }[state.tab];
   const words = q.split(/\s+/).filter(Boolean);
-  const filtered = items.filter((v) => words.every((w) => (v.title || "").toLowerCase().includes(w)));
+  const filtered = sortItems(state.tab, items.filter((v) => words.every((w) => (v.title || "").toLowerCase().includes(w))));
   const list = $("#video-list");
   // 重建列表前记下滚动位置；切换标签页时改用该标签页上次的位置
   const scrollTo = state.restoreScroll ?? list.scrollTop;
@@ -183,7 +284,7 @@ function renderList() {
   }
   if (state.tab === "scores") {
     for (const sc of filtered) {
-      const li = el("li", { onclick: () => showScore(sc.id) }, [
+      const li = el("li", { onclick: () => { countView("score", sc.id); showScore(sc.id); } }, [
         el("img", { src: sc.thumbnail || `https://i.ytimg.com/vi/${sc.id}/mqdefault.jpg`, loading: "lazy", alt: "" }),
         el("div", {}, [
           el("div", { class: "t", text: sc.title }),
@@ -199,7 +300,7 @@ function renderList() {
     return;
   }
   for (const v of filtered.slice(0, 500)) {
-    const li = el("li", { onclick: () => selectVideo(v.id) }, [
+    const li = el("li", { onclick: () => { if (state.tab === "videos") countView("video", v.id); selectVideo(v.id); } }, [
       el("img", { src: v.thumbnail || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`, loading: "lazy", alt: "" }),
       el("div", {}, [
         el("div", { class: "t", text: v.title || v.id }),
@@ -525,6 +626,15 @@ async function runAction(fn) {
   }
 }
 
+// 侧栏提示只显示最后一级目录名，完整路径放在鼠标悬停提示里
+function baseName(path) {
+  return String(path || "").replace(/\/+$/, "").split("/").pop() || path;
+}
+function setSideInfo(text, tip = "") {
+  $("#channel-info").textContent = text;
+  $("#channel-info").title = tip;
+}
+
 function numberOf(sel) {
   return Number($(sel).value);
 }
@@ -786,6 +896,8 @@ async function openSettings() {
     $("#set-default-dir").textContent = st.default_video_dir;
     $("#set-score-dir").value = st.score_dir === st.default_score_dir ? "" : st.score_dir;
     $("#set-default-score-dir").textContent = st.default_score_dir;
+    $("#set-dl-dir").value = st.dl_dir === st.default_dl_dir ? "" : st.dl_dir;
+    $("#set-default-dl-dir").textContent = st.default_dl_dir;
     $("#set-port").value = st.port;
     const ck = $("#set-cookies");
     ck.innerHTML = "";
@@ -812,6 +924,7 @@ $("#settings-form").addEventListener("submit", async (e) => {
         resolution: $("#set-resolution").value,
         video_dir: $("#set-video-dir").value.trim() || null,
         score_dir: $("#set-score-dir").value.trim() || null,
+        dl_dir: $("#set-dl-dir").value.trim() || null,
         port: $("#set-port").value ? Number($("#set-port").value) : null,
         cookies_browser: $("#set-cookies").value,
       },
@@ -843,7 +956,7 @@ document.querySelectorAll(".tab").forEach((btn) => btn.addEventListener("click",
   $("#refresh-btn").classList.toggle("hidden", state.tab !== "channel");
   document.querySelector(".add-url").classList.toggle("hidden", state.tab !== "channel");
   $("#channel-job").classList.toggle("hidden", state.tab !== "channel");
-  $("#channel-info").textContent = "";
+  setSideInfo("");
   reloadCurrentTab().catch((err) => alert(err.message));
 }));
 

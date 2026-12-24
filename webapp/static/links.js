@@ -14,7 +14,7 @@ async function loadPairs() {
 
 function renderPairItems(items, list) {
   for (const p of items) {
-    const li = el("li", { onclick: () => showPair(p.score.id) }, [
+    const li = el("li", { onclick: () => { countView("pair", p.score.id); showPair(p.score.id); } }, [
       el("img", { src: p.video.thumbnail, loading: "lazy", alt: "" }),
       el("div", {}, [
         el("div", { class: "t", text: p.score.title }),

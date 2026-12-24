@@ -41,6 +41,7 @@ a { color: var(--accent); }
 }
 .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 .side-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#channel-info { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add-url summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .add-url form { display: flex; gap: 6px; margin-top: 6px; }
 .add-url input { flex: 1; }
@@ -244,3 +245,48 @@ button.ghost, .btn.ghost { background: #fff; color: var(--accent); }
 .side-toggle:hover { background: var(--accent-soft); color: var(--accent); }
 .side-collapsed .sidebar { display: none; }
 .pdf-defaults { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
+.sort-bar { position: relative; flex: none; }
+#sort-btn { padding: 2px 8px; font-size: 12px; white-space: nowrap; }
+.sort-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 220px; padding: 4px;
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.12);
+}
+.sort-menu button {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; font-size: 13px; text-align: left;
+  background: none; color: var(--text); border: none; border-radius: 4px;
+}
+.sort-menu button:hover { background: var(--accent-soft); }
+.sort-menu button.on { color: var(--accent); font-weight: 600; }
+.sort-menu .ck { width: 14px; text-align: center; }
+.sort-menu .dir { margin-left: auto; font-size: 12px; color: var(--muted); }
+.sort-menu hr { border: none; border-top: 1px solid var(--line); margin: 4px 0; }
+
+/* 视频下载 */
+.dl-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; font-size: 13px;
+  background: var(--accent); border-color: var(--accent); color: #fff; white-space: nowrap;
+}
+.dl-btn.active { background: #fff; color: var(--accent); border-color: #fff; }
+.dl-page { max-width: 1000px; }
+.dl-form { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.dl-form textarea {
+  width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 6px; resize: vertical;
+}
+.dl-form select { font: inherit; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; }
+.dl-page code { font-size: 12px; word-break: break-all; }
+.dl-list { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; }
+.dl-item { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0f0ec; align-items: flex-start; }
+.dl-item img { width: 128px; height: 72px; object-fit: cover; border-radius: 4px; background: #ddd; flex-shrink: 0; }
+.dl-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.dl-info .t { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-info .m { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.dl-info .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.dl-info .job { margin: 4px 0 0; padding: 6px 10px; }
+.dl-err { margin: 2px 0 0; font-size: 12px; white-space: pre-wrap; color: var(--accent); }
+.dl-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 260px; }
+#dl-player { margin-top: 10px; }
+.modes .dl-btn { margin-right: 8px; }
+.dl-probe .dl-item { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin-top: 8px; }
+.dl-probe .dl-item.err { border-color: #f5c2bd; background: #fdecea; }
+.dl-probe select { font: inherit; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; max-width: 220px; }
