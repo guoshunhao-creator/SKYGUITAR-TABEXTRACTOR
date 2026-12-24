@@ -5,6 +5,10 @@
 /downloadedVideo/
 /savedScores/
 /downloads/
+/subtitles/
+
+# 大模型密钥（视频配音 / 字幕翻译用）
+llm.local.json
 .panel_probe_*/
 .pdf_frames_*/
 

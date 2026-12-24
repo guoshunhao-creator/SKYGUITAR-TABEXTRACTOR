@@ -6,7 +6,7 @@
 #
 # 会做的事：
 #   1. 检查/安装 Xcode 命令行工具（提供 git）和 Homebrew
-#   2. 用 Homebrew 安装 Python 3（3.11 以上）和 ffmpeg
+#   2. 用 Homebrew 安装 Python 3（3.11 以上）、ffmpeg 和 deno（下载 YouTube 视频需要的 JavaScript 运行环境）
 #   3. 把项目下载（git clone）到 ~/GuitarTabExtract；已存在则更新到最新版本（git pull）
 #   4. 创建 .venv 虚拟环境并安装 Python 依赖
 #
@@ -14,7 +14,8 @@
 #   GTE_DIR=/path/to/dir   安装目录（默认 ~/GuitarTabExtract）
 #   GTE_BRANCH=main        分支（默认 main）
 #
-# 重复执行是安全的：已安装的部分会跳过，已有的数据（library/、downloadedVideo/、savedScores/）不会被改动。
+# 重复执行是安全的：已安装的部分会跳过，已有的数据（library/、downloadedVideo/、savedScores/、downloads/、
+# subtitles/）和设置（含 llm.local.json 里的 Groq API Key）不会被改动。
 
 set -euo pipefail
 
@@ -72,8 +73,13 @@ fi
 echo "使用 Python：${PY}（$("$PY" --version 2>&1)）"
 
 if ! command -v ffmpeg >/dev/null 2>&1; then
-  say "安装 ffmpeg（视频抽帧、音频波形需要，首次安装可能要几分钟）"
+  say "安装 ffmpeg（视频抽帧、音频波形、视频配音需要，首次安装可能要几分钟）"
   brew install ffmpeg
+fi
+
+if ! command -v deno >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then
+  say "安装 deno（下载 YouTube 视频时 yt-dlp 需要的 JavaScript 运行环境）"
+  brew install deno
 fi
 
 # ---------------------------------------------------------------- 4. 下载 / 更新项目
@@ -104,5 +110,7 @@ cat <<EOF
                    cd "$INSTALL_DIR" && ./start.sh -b   （后台运行，./stop.sh 停止）
 
  启动后在浏览器访问 http://127.0.0.1:8765 。以后想升级到最新版，再执行一次本安装命令即可。
+ 要用“视频配音”（生成中文 / 英文字幕），先在网页右上角“设置”里填写 Groq API Key
+ （在 https://console.groq.com/keys 免费创建）。
 ────────────────────────────────────────────
 EOF

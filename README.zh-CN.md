@@ -9,6 +9,7 @@
 - **我的视频 / 我的曲谱**：下载过的视频和保存的曲谱都有列表，重启后仍在，可随时查看、打印、删除。
 - **视频+曲谱**：把一份曲谱和一个视频连接起来，一边看演奏视频一边看谱，可放慢播放速度跟着练。
 - **视频下载**：粘贴 YouTube 或 Bilibili 的视频链接就能下载到本机，保存目录与 SKY GUITAR 视频分开设置。
+- **视频配音（字幕）**：给英文视频自动生成**中文、英文或中英双语字幕**（.srt）。语音识别和翻译用 Groq 的免费额度，原视频不会被改动。
 
 > ⚠️ 安装和启动脚本**目前只支持 macOS**（Apple Silicon / Intel）。其他系统可参考[手动配置](#手动配置其他系统未经测试)自行尝试。
 >
@@ -26,6 +27,7 @@
   - [我的视频与我的曲谱](#我的视频与我的曲谱)
   - [视频+曲谱：边看视频边看谱](#视频曲谱边看视频边看谱)
   - [视频下载：YouTube / Bilibili](#视频下载youtube--bilibili)
+  - [视频配音：生成中文 / 英文字幕](#视频配音生成中文--英文字幕)
   - [设置](#设置)
   - [数据存放在哪里](#数据存放在哪里)
 - [安装与启动详解](#-安装与启动详解)
@@ -45,7 +47,7 @@
 curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | bash
 ```
 
-脚本会自动安装需要的环境（Homebrew、Python、ffmpeg），并把项目下载到 `~/GuitarTabExtract`。
+脚本会自动安装需要的环境（Homebrew、Python、ffmpeg、deno），并把项目下载到 `~/GuitarTabExtract`。
 
 **2. 启动**：在访达中打开 `~/GuitarTabExtract`，**双击 `start.command`**；或在终端执行：
 
@@ -58,7 +60,9 @@ cd ~/GuitarTabExtract
 
 启动后在浏览器访问 http://127.0.0.1:8765 。
 
-**3. 升级**：再执行一次第 1 步的安装命令即可，已有的视频、曲谱和设置不受影响。
+**3. 升级**：再执行一次第 1 步的安装命令即可，已有的视频、曲谱、字幕和设置不受影响。
+
+**4. （可选）视频配音**：要生成字幕，先到 [console.groq.com/keys](https://console.groq.com/keys) 免费注册并创建一个 API Key，填到网页右上角 **⚙ 设置** 的 **Groq API Key** 里。只用其他功能可以跳过这一步。
 
 ---
 
@@ -69,7 +73,8 @@ cd ~/GuitarTabExtract
 | 位置 | 作用 |
 | --- | --- |
 | 顶部 **视频提取曲谱 / PDF 清晰化** | 在两个工具之间切换 |
-| 右上角 **⚙ 齿轮** | 打开设置（分辨率、保存目录、端口、cookies） |
+| 右上角 **⚙ 齿轮** | 打开设置（分辨率、保存目录、Groq API Key、端口、cookies） |
+| 顶部 **视频配音**（最左边） | 进入视频配音页面，给英文视频生成中文 / 英文 / 中英双语字幕 |
 | 顶部 **视频下载**（“视频提取曲谱”左边） | 进入视频下载页面，输入 YouTube / Bilibili 链接下载；点顶部 **视频提取曲谱** 或 **PDF 清晰化** 返回 |
 | 左侧四个标签 | **频道曲目**、**我的视频**、**我的曲谱**、**视频+曲谱**；每个标签的搜索框和滚动位置各自独立；后三个标签右侧有 **排序** 按钮，可选 **按下载 / 生成时间**、**按标题**、**按查看热度**（你在列表里打开它的次数，只在本机统计）；再选一次当前方式可反转顺序，各标签各自记住 |
 | 列表右边缘的 **‹ / ›** 细条 | 收起 / 展开左侧列表，给视频和曲谱腾出更多空间；会记住上次的状态 |
@@ -175,9 +180,31 @@ cd ~/GuitarTabExtract
 
 > 请只下载你有权保存的视频，仅供个人学习使用，遵守各网站的服务条款和版权规定。
 
+### 视频配音：生成中文 / 英文字幕
+
+点顶部最左边的 **视频配音** 进入。程序先识别视频里的英文语音，再用大模型翻译成中文，生成 `.srt` 字幕文件。**原视频只读不改**，字幕是单独的文件。
+
+**准备**：在 **⚙ 设置** 里填写 **Groq API Key**（在 [console.groq.com/keys](https://console.groq.com/keys) 免费创建），填好后可点 **测试翻译** 确认可用。语音识别和翻译都在 Groq 的免费额度内进行，需要联网。
+
+- **① 选择视频**：
+  - **浏览已下载视频**：列出“视频下载”页面和 SKY GUITAR 下载过的视频，可以搜索，已经生成过字幕的会标出“已有字幕”。
+  - **浏览本机其他视频**：打开文件浏览框，有主目录、桌面、下载、影片、外接磁盘等快捷入口，也可以直接输入文件夹路径。只显示音视频文件（mp4、mkv、mov、webm、mp3、m4a 等）。
+  - 载入后视频可以直接在页面里播放。mkv、avi 等浏览器不支持的格式不能预览，但照常可以生成字幕。
+- **② 生成字幕**：勾选 **中文字幕**、**英文字幕**、**中英双语字幕**（可多选，会记住上次的选择），点 **生成字幕**。选了中英双语时，会同时生成单独的中文、英文字幕，一共三份。页面会显示进度，可以随时 **停止**。
+  - 流程：抽取音轨 → 识别英文（按句子和停顿断成字幕条）→ 把被拆开的字幕条合并成完整句子，按 Groq 每分钟的额度一次翻译尽量多的句子（通常每批六七十到一百句，1000 句的视频约十几次调用），并参考前两句理解语境 → 把每句中文按对应几条英文的长度比例切回原来的字幕条，尽量在标点、助词处断开，不在英文短语和《》书名中间断开（这一步不用大模型）→ 写出字幕文件。
+  - 识别和翻译的结果会缓存：只换一种字幕、停止后或出错后再点 **生成字幕**，都会接着做，不会重新识别。想从头再来，勾选 **重新识别和翻译**。
+  - 生成后，播放器正下方会出现 **字幕：不显示 / 中文 / 英文 / 中英双语** 按钮，点一下就切换，会记住你的选择；每个文件都可以 **另存到电脑**。
+  - **复制到视频所在文件夹**：把字幕复制到视频旁边，文件名和视频相同（如 `Lesson.zh.srt`），IINA、VLC 等播放器打开视频时会自动加载。已有同名字幕时会先问是否覆盖。
+- **字幕记录**：列出处理过的视频和已生成的字幕，可以 **载入** 或 **删除**。删除时可选择是否同时删除字幕文件，视频本身不会被删除。
+- **保存位置**：缺省在项目下 `subtitles/<视频文件名>/`，文件名如 `<视频名>.zh.srt`、`.en.srt`、`.zh-en.srt`（双语：上面中文、下面英文）。可在设置的 **“视频配音”字幕保存目录** 里修改。
+- **识别方式**：缺省用 **Groq Whisper**（`whisper-large-v3`，云端识别，快而准）。也可以在设置里改用 **本机 faster-whisper**：不联网，但要先安装（`.venv/bin/pip install faster-whisper`），第一次使用会下载模型，速度取决于电脑。翻译始终需要 Groq。
+- **翻译模型**：依次使用 `openai/gpt-oss-120b`、`openai/gpt-oss-20b`、`qwen/qwen3.8-27b`。Groq 的免费额度按模型分别计算：一个模型被限流时**立刻换下一个**，等它恢复后再用回来；所有模型都被限流时，才等最早恢复的那个。发送前会先看 Groq 返回的剩余额度，不够就直接换模型或等额度恢复，而不是发出去再被拒；换到单次输出上限小的 qwen 时，每批自动减到二十句左右。实时日志里能看到每批用了多少 token、这一分钟还剩多少、今天还能请求几次。识别也一样，`whisper-large-v3` 被限流时换 `whisper-large-v3-turbo`。想换模型或调整顺序，可以编辑项目目录的 `llm.local.json`（格式见 `llm.example.json`），改完不用重启。
+
+> 视频会被抽出音轨上传到 Groq 进行识别。请只处理你有权使用的视频，字幕仅供个人学习使用。
+
 ### 设置
 
-点右上角齿轮打开，设置保存在 `library/settings.json`。
+点右上角齿轮打开，设置保存在 `library/settings.json`（Groq API Key 除外，见下表）。
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -185,23 +212,29 @@ cd ~/GuitarTabExtract
 | 视频保存目录 | 项目下 `downloadedVideo/` | 只影响之后下载的视频，已下载的仍可正常使用 |
 | 曲谱保存目录 | 项目下 `savedScores/` | 只影响之后保存的曲谱，已保存的照常可用 |
 | “视频下载”页面的保存目录 | 项目下 `downloads/` | 只用于 **视频下载** 页面（YouTube / Bilibili 链接），与上面的 SKY GUITAR 视频保存目录分开；只影响之后的下载 |
+| “视频配音”字幕保存目录 | 项目下 `subtitles/` | 只影响之后生成的字幕 |
+| “视频配音”语音识别 | Groq Whisper | 也可选本机 faster-whisper（需另外安装），并选择本机模型（base.en / small.en / medium.en / large-v3） |
+| Groq API Key | 无 | 视频配音的识别和翻译需要；保存在项目目录的 `llm.local.json`（只有本人可读，不入 git）。留空表示不修改，勾选“清除”可删除 |
 | 下载时使用浏览器 cookies | 不使用 | YouTube 提示“确认你不是机器人”或要求登录时，选择你平时登录 YouTube 的浏览器（Chrome、Safari 等） |
 | 网页端口号 | 8765 | 重启服务后生效；命令行 `--port` 优先 |
 
 ### 数据存放在哪里
 
-以下目录都已加入 `.gitignore`，不会进入代码仓库。
+以下文件和目录都已加入 `.gitignore`，不会进入代码仓库。
 
 | 位置 | 内容 |
 | --- | --- |
 | `downloadedVideo/` | 下载的视频（按标题命名） |
 | `savedScores/` | “我的曲谱”里的 PDF |
 | `downloads/` | **视频下载** 页面下载的 YouTube / Bilibili 视频 |
+| `subtitles/` | **视频配音** 生成的字幕，每个视频一个文件夹 |
+| `llm.local.json` | Groq API Key 和翻译模型配置 |
 | `library/channel.json` | 频道曲目列表 |
 | `library/downloads.json`、`library/scores.json` | 下载列表、曲谱列表 |
 | `library/settings.json` | 设置 |
 | `library/links.json` | 曲谱与视频的连接（只记录手动设置过的；视频曲谱默认自动连接） |
 | `library/dl_history.json` | **视频下载** 页面的下载记录 |
+| `library/sub_history.json`、`library/subs/<记录ID>/` | **视频配音** 的记录，以及识别、翻译结果的缓存 |
 | `library/views.json` | 在列表里打开视频、曲谱、视频+曲谱的次数（“查看热度”排序用） |
 | `library/videos/<视频ID>/` | 每个视频提取出的谱面行、生成的 PDF、波形图 |
 | `library/enhance/<任务ID>/` | PDF 清晰化的工作文件：上传的原文件副本、提取的页、处理结果 |
@@ -216,11 +249,11 @@ cd ~/GuitarTabExtract
 `install.sh` 会依次：
 
 1. 检查 / 安装 Xcode 命令行工具（提供 `git`）和 [Homebrew](https://brew.sh)。首次安装 Homebrew 需要输入本机登录密码。
-2. 用 Homebrew 安装 **Python 3.11+** 和 **ffmpeg**。macOS 自带的 Python 版本太旧，所以要另装。
+2. 用 Homebrew 安装 **Python 3.11+**、**ffmpeg** 和 **deno**。macOS 自带的 Python 版本太旧，所以要另装；deno 是下载 YouTube 视频时 yt-dlp 需要的 JavaScript 运行环境（已装了 node 时跳过）。
 3. 把项目下载到 `~/GuitarTabExtract`；目录已存在就更新到最新版。
-4. 创建 `.venv` 虚拟环境，并安装 `requirements.txt` 中的依赖。
+4. 创建 `.venv` 虚拟环境，并安装 `requirements.txt` 中的依赖；第一次安装时以 `llm.example.json` 为模板生成 `llm.local.json`。
 
-重复执行是安全的，已安装的部分会跳过。
+重复执行是安全的，已安装的部分会跳过，已有的数据、设置和 Groq API Key 都会保留。
 
 想安装到其他目录，用 `GTE_DIR` 指定：
 
@@ -230,7 +263,7 @@ curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXT
 
 ### 已经用 git clone 下载了项目
 
-在项目目录执行 `./setup.sh`：检查 / 安装 ffmpeg、创建 `.venv`、安装或升级依赖。
+在项目目录执行 `./setup.sh`：检查 / 安装 ffmpeg 和 deno、创建 `.venv`、安装或升级依赖。升级代码（`git pull`）后也执行一次，新增的依赖才会装上。
 
 ### 启动与停止
 
@@ -254,12 +287,15 @@ curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXT
 | `--video-dir /path` | 视频保存目录的缺省值（也可用环境变量 `GTE_VIDEO_DIR`） |
 | `--open` | 启动后自动打开浏览器 |
 
-环境变量 `GTE_LIBRARY=/path` 可以把 `library/` 数据目录放到别处；`GTE_SCORE_DIR`、`GTE_DL_DIR` 分别修改曲谱保存目录、“视频下载”页面保存目录的缺省值（网页设置里改过的以设置为准）。
+环境变量 `GTE_LIBRARY=/path` 可以把 `library/` 数据目录放到别处；`GTE_SCORE_DIR`、`GTE_DL_DIR`、`GTE_SUB_DIR` 分别修改曲谱保存目录、“视频下载”页面保存目录、字幕保存目录的缺省值（网页设置里改过的以设置为准）。`GROQ_API_KEY` 可以代替设置里的 Groq API Key（设置了就以它为准）；`GTE_LLM_CONFIG=/path/llm.json` 可以把 Groq 配置文件放到别处。
 
 ### 系统依赖
 
 - **Python 3.11+**
-- **ffmpeg**：视频抽帧、音频波形必需。
+- **ffmpeg**：视频抽帧、音频波形、视频配音抽取音轨必需。
+- **deno**（或 node）：下载 YouTube 视频必需，yt-dlp 用它求解 YouTube 的签名校验；没有时 YouTube 下载容易报 403。
+- **Groq API Key**：只有视频配音需要，免费创建。
+- **faster-whisper**：可选，只在视频配音选择“本机识别”时需要，`.venv/bin/pip install faster-whisper`。
 - **tesseract**：可选，仅命令行 `--check-measures` 需要，安装命令 `brew install tesseract`。
 
 ### 手动配置（其他系统，未经测试）
@@ -270,6 +306,8 @@ source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 # 安装 ffmpeg —— Ubuntu: sudo apt install -y ffmpeg；Windows: winget install Gyan.FFmpeg
+# 安装 deno（下载 YouTube 需要）—— 见 https://docs.deno.com/runtime/getting_started/installation/
+cp llm.example.json llm.local.json   # 视频配音用，API Key 可在网页设置里填写
 python -m webapp.server --open
 ```
 
@@ -373,7 +411,17 @@ python -m webapp.server --open
 
 **YouTube 下载报 403，或提示“Sign in to confirm you’re not a bot”**
 1. 先升级 yt-dlp：`.venv/bin/python -m pip install -U yt-dlp`。
-2. 仍然不行，在设置里把“下载时使用浏览器 cookies”选成你登录过 YouTube 的浏览器。第一次读取 Chrome cookies 时，macOS 会弹窗要求输入钥匙串密码。
+2. 确认装了 deno：终端执行 `deno --version`，没有的话 `brew install deno`，然后重启服务。启动日志里出现“未找到 deno / node”的警告，就是缺这个。
+3. 仍然不行，在设置里把“下载时使用浏览器 cookies”选成你登录过 YouTube 的浏览器。第一次读取 Chrome cookies 时，macOS 会弹窗要求输入钥匙串密码。
+
+**视频配音提示“没有设置 Groq API Key”或“API Key 无效（401）”**
+在 **⚙ 设置** 里重新填写 Groq API Key（在 [console.groq.com/keys](https://console.groq.com/keys) 创建），保存后点 **测试翻译** 确认。
+
+**视频配音显示“被限流，N 秒后重试”**
+这只是日志里的提示，不是出错：Groq 免费额度按模型分别有每分钟、每天的上限，某个模型被限流时程序会马上换另一个模型继续，等它恢复后再用回来。所有模型当天的额度都用完时会停下并提示，已完成的部分会保存，第二天再点 **生成字幕** 就接着做。
+
+**视频配音提示“没有识别到英文语音”**
+视频里没有人声（纯演奏），或说的不是英文。纯音乐的段落本来就不会生成字幕。
 
 **提示“没有在视频中找到浅色乐谱面板”**
 这个视频不是常见的浅色谱面版式。在 **高级参数** 里手动填写裁切区域，如 `iw:ih*0.45:0:ih*0.55`，表示取画面下方 45%。
@@ -395,6 +443,9 @@ python -m webapp.server --open
 **提示未找到 ffmpeg**
 执行 `brew install ffmpeg`。
 
+**提示未找到 deno / node**
+执行 `brew install deno`，然后重启服务。
+
 **中文标题显示成方块**
 命令行加 `--title-font /System/Library/Fonts/PingFang.ttc`。
 
@@ -404,7 +455,7 @@ python -m webapp.server --open
 
 ```text
 GuitarTabExtract/
-├── webapp/              # 网页界面：FastAPI 后端（server.py）+ 静态前端（static/）
+├── webapp/              # 网页界面：FastAPI 后端（server.py）、视频配音（subtitles.py）+ 静态前端（static/）
 ├── tab_snap.py          # 视频下载 / 读取、抽帧、去重、导出 PDF
 ├── panel_detect.py      # 谱面自动识别（位置、出现时间、红框指法图）
 ├── dedup_tabs.py        # 二次去重、高亮清洗、OCR 校验、标题与 A4 排版
@@ -415,9 +466,11 @@ GuitarTabExtract/
 ├── start.sh / stop.sh   # 一键启动（前台 / -b 后台）与停止（仅 macOS）
 ├── start.command        # 访达中双击启动
 ├── requirements.txt     # Python 依赖
+├── llm.example.json     # 视频配音的 Groq 配置样例（llm.local.json 为本机实际配置，不入库）
 ├── downloadedVideo/     # 下载的视频（不入库）
 ├── savedScores/         # 我的曲谱（不入库）
 ├── downloads/           # “视频下载”页面下载的视频（不入库）
+├── subtitles/           # “视频配音”生成的字幕（不入库）
 ├── library/             # 网页界面数据（不入库）
 ├── mp4/ · pdf/          # 命令行用的输入 / 输出目录（不入库）
 └── README.md · README.zh-CN.md

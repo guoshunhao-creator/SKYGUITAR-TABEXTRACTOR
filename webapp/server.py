@@ -38,6 +38,7 @@ import panel_detect  # noqa: E402
 import pdf_enhance  # noqa: E402
 import sheet_dedup  # noqa: E402
 import tab_snap  # noqa: E402
+from webapp import subtitles as subs  # noqa: E402
 
 # 数据目录，可用环境变量 GTE_LIBRARY 改到其他位置
 LIBRARY = Path(os.environ.get("GTE_LIBRARY") or (ROOT / "library")).expanduser()
@@ -48,6 +49,8 @@ DEFAULT_VIDEO_DIR = Path(os.environ.get("GTE_VIDEO_DIR") or (ROOT / "downloadedV
 DEFAULT_SCORE_DIR = Path(os.environ.get("GTE_SCORE_DIR") or (ROOT / "savedScores")).expanduser()
 # “视频下载”页面（任意 YouTube / Bilibili 链接）的保存目录缺省值，与 SKY GUITAR 视频目录分开设置
 DEFAULT_DL_DIR = Path(os.environ.get("GTE_DL_DIR") or (ROOT / "downloads")).expanduser()
+# “视频配音”生成的字幕文件
+DEFAULT_SUB_DIR = Path(os.environ.get("GTE_SUB_DIR") or (ROOT / "subtitles")).expanduser()
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_CHANNEL = "https://www.youtube.com/@SkyGuitar/videos"
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -80,6 +83,9 @@ DEFAULT_USER_SETTINGS = {
     "video_dir": None,
     "score_dir": None,
     "dl_dir": None,
+    "sub_dir": None,
+    "asr_engine": "groq",
+    "local_asr_model": subs.DEFAULT_LOCAL_MODEL,
     "port": DEFAULT_PORT,
     "cookies_browser": "",
     "pdf_defaults": None,  # 用户“保存为默认”的 PDF 排版参数；None 表示用 PDF_FACTORY_DEFAULTS
@@ -152,6 +158,10 @@ def _user_settings() -> dict:
         out["port"] = DEFAULT_PORT
     if out["cookies_browser"] not in COOKIE_BROWSERS:
         out["cookies_browser"] = ""
+    if out["asr_engine"] not in subs.ASR_ENGINES:
+        out["asr_engine"] = "groq"
+    if out["local_asr_model"] not in subs.LOCAL_MODELS:
+        out["local_asr_model"] = subs.DEFAULT_LOCAL_MODEL
     return out
 
 
@@ -171,6 +181,12 @@ def _dl_root() -> Path:
     """“视频下载”页面的保存目录。"""
     custom = _user_settings().get("dl_dir")
     return Path(custom).expanduser() if custom else DEFAULT_DL_DIR
+
+
+def _sub_root() -> Path:
+    """“视频配音”生成的字幕文件保存目录。"""
+    custom = _user_settings().get("sub_dir")
+    return Path(custom).expanduser() if custom else DEFAULT_SUB_DIR
 
 
 def _downloads_file() -> Path:
@@ -826,6 +842,13 @@ def get_settings() -> dict:
         "default_score_dir": str(DEFAULT_SCORE_DIR),
         "dl_dir": str(_dl_root()),
         "default_dl_dir": str(DEFAULT_DL_DIR),
+        "sub_dir": str(_sub_root()),
+        "default_sub_dir": str(DEFAULT_SUB_DIR),
+        "asr_engine": cur["asr_engine"],
+        "asr_engine_options": [{"value": k, "label": v} for k, v in subs.ASR_ENGINES.items()],
+        "local_asr_model": cur["local_asr_model"],
+        "local_asr_model_options": [{"value": k, "label": v} for k, v in subs.LOCAL_MODELS.items()],
+        "llm": subs.llm_status(subs.load_llm_config(ROOT)),
         "port": cur["port"],
         "default_port": DEFAULT_PORT,
         "running_port": SETTINGS.get("running_port"),
@@ -840,6 +863,11 @@ class SettingsBody(BaseModel):
     video_dir: str | None = None
     score_dir: str | None = None
     dl_dir: str | None = None
+    sub_dir: str | None = None
+    asr_engine: str | None = None
+    local_asr_model: str | None = None
+    groq_api_key: str | None = None  # 空或 None：不修改
+    groq_api_key_clear: bool = False
     port: int | None = None
     cookies_browser: str | None = None
 
@@ -884,6 +912,22 @@ def put_settings(body: SettingsBody) -> dict:
     new["video_dir"] = _check_dir_setting(body.video_dir, DEFAULT_VIDEO_DIR, "视频保存目录")
     new["score_dir"] = _check_dir_setting(body.score_dir, DEFAULT_SCORE_DIR, "曲谱保存目录")
     new["dl_dir"] = _check_dir_setting(body.dl_dir, DEFAULT_DL_DIR, "视频下载目录")
+    new["sub_dir"] = _check_dir_setting(body.sub_dir, DEFAULT_SUB_DIR, "字幕保存目录")
+    if body.asr_engine is not None:
+        if body.asr_engine not in subs.ASR_ENGINES:
+            raise HTTPException(400, "无效的语音识别选项")
+        new["asr_engine"] = body.asr_engine
+    if body.local_asr_model is not None:
+        if body.local_asr_model not in subs.LOCAL_MODELS:
+            raise HTTPException(400, "无效的本机识别模型")
+        new["local_asr_model"] = body.local_asr_model
+    if body.groq_api_key_clear:
+        subs.save_api_key(ROOT, None)
+    elif (body.groq_api_key or "").strip():
+        key = body.groq_api_key.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{20,200}", key):
+            raise HTTPException(400, "Groq API Key 格式不对：应为 gsk_ 开头的一串字母和数字")
+        subs.save_api_key(ROOT, key)
     if body.port is not None:
         if not 1024 <= body.port <= 65535:
             raise HTTPException(400, "端口号请填写 1024～65535 之间的数字")
@@ -1695,6 +1739,36 @@ def _dl_site(url: str) -> str | None:
     return None
 
 
+def _dl_vkey(url: str | None, info: dict | None = None) -> str | None:
+    """同一个视频的标识（youtube:ID / bilibili:BV号[_p分P]），用来判断是否已经下载过。"""
+    from urllib.parse import parse_qs, urlparse
+
+    for u in (url, (info or {}).get("webpage_url"), (info or {}).get("original_url")):
+        if not u:
+            continue
+        pu = urlparse(u.strip())
+        host = (pu.hostname or "").lower()
+        site = _dl_site(u)
+        if site == "youtube":
+            vid = (parse_qs(pu.query).get("v") or [""])[0]
+            if not vid:
+                pat = r"^/([\w-]{11})(?:/|$)" if host.endswith("youtu.be") else r"^/(?:shorts|embed|live|v)/([\w-]{11})(?:/|$)"
+                m = re.match(pat, pu.path)
+                vid = m.group(1) if m else ""
+            if re.fullmatch(r"[\w-]{11}", vid):
+                return f"youtube:{vid}"
+        elif site == "bilibili":
+            m = re.search(r"/video/(BV[0-9A-Za-z]{10}|av\d+)", pu.path, re.I)
+            if m:
+                bv = m.group(1)
+                bv = bv if bv.startswith("BV") else bv.lower()
+                page = (parse_qs(pu.query).get("p") or ["1"])[0]
+                return f"bilibili:{bv}" + (f"_p{page}" if page.isdigit() and int(page) > 1 else "")
+    if info and info.get("id") and info.get("extractor_key"):
+        return f"{info['extractor_key'].lower()}:{info['id']}"
+    return None
+
+
 def _dl_check(dl_id: str) -> str:
     if not DL_ID_RE.match(dl_id):
         raise HTTPException(400, "无效的下载记录 ID")
@@ -1712,6 +1786,7 @@ def _dl_view(dl_id: str, entry: dict) -> dict:
     f = _dl_file(entry)
     return {
         "id": dl_id,
+        "vkey": entry.get("vkey") or _dl_vkey(entry.get("url")),
         **{k: entry.get(k) for k in ("url", "site", "format", "title", "uploader", "duration", "thumbnail", "created_at", "finished_at", "resolution")},
         "site_label": DL_SITES.get(entry.get("site") or "", ("",))[0],
         "format_label": _dl_format_label(entry.get("format") or "best"),
@@ -1875,6 +1950,7 @@ class DlBody(BaseModel):
     thumbnail: str | None = None
     duration: float | None = None
     uploader: str | None = None
+    vkey: str | None = None
 
 
 class DlProbeBody(BaseModel):
@@ -1914,6 +1990,7 @@ def dl_probe(body: DlProbeBody) -> dict:
         "uploader": info.get("uploader") or info.get("channel"),
         "duration": info.get("duration"),
         "thumbnail": info.get("thumbnail"),
+        "vkey": _dl_vkey(url, info),
         **_probe_formats(info),
     }
 
@@ -1944,6 +2021,7 @@ def dl_start(body: DlBody) -> dict:
             "thumbnail": body.thumbnail,
             "duration": body.duration,
             "uploader": body.uploader,
+            "vkey": (body.vkey or "")[:120] or _dl_vkey(url),
             "created_at": time.time(),
             "state": "running",
         },
@@ -1994,6 +2072,420 @@ def dl_delete(dl_id: str, delete_file: bool = False) -> dict:
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- 视频配音（字幕）
+# 英文视频 → 识别英文 → 翻译成中文 → 生成英文 / 中文 / 中英双语 srt。原视频只读不改。
+# 记录在 library/sub_history.json；识别和翻译的中间结果缓存在 library/subs/<id>/cues.json，
+# 换一种字幕或中途失败后再生成时不用从头来。
+
+SUB_ID_RE = re.compile(r"^sub_[0-9a-f]{12}$")
+sub_executor = ThreadPoolExecutor(max_workers=1)  # 识别和翻译都受限流影响，一次只跑一个
+_sub_lock = threading.Lock()
+
+
+def _sub_history_file() -> Path:
+    return LIBRARY / "sub_history.json"
+
+
+def _sub_history() -> dict[str, dict]:
+    data = _read_json(_sub_history_file(), {})
+    return data if isinstance(data, dict) else {}
+
+
+def _sub_update(sub_id: str, patch: dict | None) -> dict | None:
+    with _sub_lock:
+        hist = _sub_history()
+        if patch is None:
+            hist.pop(sub_id, None)
+            entry = None
+        else:
+            entry = {**hist.get(sub_id, {}), **patch}
+            hist[sub_id] = entry
+        _write_json(_sub_history_file(), hist)
+        return entry
+
+
+def _sub_check(sub_id: str) -> dict:
+    if not SUB_ID_RE.match(sub_id):
+        raise HTTPException(400, "无效的字幕记录 ID")
+    entry = _sub_history().get(sub_id)
+    if not entry:
+        raise HTTPException(404, "字幕记录不存在")
+    return entry
+
+
+def _sub_cache(sub_id: str) -> Path:
+    return LIBRARY / "subs" / sub_id / "cues.json"
+
+
+def _sub_files(entry: dict) -> dict[str, str]:
+    """已生成、文件还在的字幕：{mode: path}"""
+    return {m: p for m, p in (entry.get("files") or {}).items() if m in subs.SUB_MODES and Path(p).is_file()}
+
+
+def _sub_view(sub_id: str, entry: dict) -> dict:
+    src = Path(entry.get("path") or "")
+    files = _sub_files(entry)
+    cache = _read_json(_sub_cache(sub_id), {}) if _sub_cache(sub_id).is_file() else {}
+    cues = cache.get("cues") or []
+    return {
+        "id": sub_id,
+        **{k: entry.get(k) for k in ("title", "path", "thumbnail", "duration", "created_at", "updated_at", "error", "asr")},
+        "exists": src.is_file(),
+        "playable": src.suffix.lower() in {".mp4", ".m4v", ".webm", ".mov", ".mp3", ".m4a", ".ogg", ".wav"},
+        "is_audio": src.suffix.lower() in subs.AUDIO_EXTS,
+        "files": {m: {"path": p, "name": Path(p).name, "label": subs.SUB_MODES[m][0]} for m, p in files.items()},
+        "cues": len(cues),
+        "translated": sum(1 for c in cues if subs.is_translated(c)),
+        "job": _job_view(sub_id),
+    }
+
+
+def _sub_out_dir(sub_id: str, entry: dict) -> Path:
+    """字幕放在 字幕目录/<视频文件名>/ 下；同名文件夹已被别的视频占用时加上记录 ID。"""
+    if entry.get("out_dir"):
+        return Path(entry["out_dir"])
+    stem = _safe_filename(Path(entry["path"]).stem, 100)
+    d = _sub_root() / stem
+    owners = {e.get("out_dir") for k, e in _sub_history().items() if k != sub_id}
+    if str(d) in owners:
+        d = _sub_root() / f"{stem} [{sub_id[4:]}]"
+    _sub_update(sub_id, {"out_dir": str(d)})
+    return d
+
+
+def _do_subtitle(sub_id: str, modes: list[str], fresh: bool, log, progress, cancelled) -> None:
+    entry = _sub_history().get(sub_id) or {}
+    src = Path(entry.get("path") or "")
+    if not src.is_file():
+        raise RuntimeError(f"视频文件不存在（可能已被移动或删除）：{src}")
+    st = _user_settings()
+    engine = st["asr_engine"]
+    asr_sig = "groq" if engine == "groq" else f"local:{st['local_asr_model']}"
+    cfg = subs.load_llm_config(ROOT)
+    cache_file = _sub_cache(sub_id)
+    cache = {} if fresh else _read_json(cache_file, {})
+    cues: list[dict] = cache.get("cues") or []
+    need_zh = any(m in ("zh", "bi") for m in modes)
+    asr_share = 0.5 if need_zh and not all(subs.is_translated(c) for c in cues) else 0.95
+
+    def save() -> None:
+        _write_json(cache_file, {"asr": cache.get("asr") or asr_sig, "cues": cues, "saved_at": time.time()})
+
+    if not cues:
+        ffmpeg = _find_exe("ffmpeg")
+        sub_prog = lambda v: progress(v * asr_share)  # noqa: E731
+        if engine == "groq":
+            if not ffmpeg:
+                raise RuntimeError("没有找到 ffmpeg，无法抽取音轨。macOS 可执行：brew install ffmpeg")
+            cues = subs.transcribe_groq(cfg, ffmpeg, _find_exe("ffprobe"), src, log, sub_prog, cancelled)
+        else:
+            cues = subs.transcribe_local(src, st["local_asr_model"], log, sub_prog, cancelled)
+        cache["asr"] = asr_sig
+        save()
+        log(f"识别完成：共 {len(cues)} 条字幕")
+        _sub_update(sub_id, {"asr": asr_sig})
+    else:
+        log(f"使用已有的识别结果（{len(cues)} 条）；要重新识别请勾选“重新识别和翻译”")
+    progress(asr_share)
+
+    if need_zh:
+        subs.translate(
+            cues, cfg, entry.get("title") or src.stem, log,
+            lambda v: progress(asr_share + v * (0.97 - asr_share)), cancelled, save,
+        )
+
+    out = _sub_out_dir(sub_id, entry)
+    out.mkdir(parents=True, exist_ok=True)
+    files = dict(entry.get("files") or {})
+    for m in modes:
+        f = out / f"{Path(src).stem}.{subs.SUB_MODES[m][1]}.srt"
+        f.write_text(subs.to_srt(cues, m), encoding="utf-8")
+        files[m] = str(f)
+        log(f"已生成{subs.SUB_MODES[m][0]}：{f}")
+    _sub_update(sub_id, {"files": files, "updated_at": time.time(), "error": None})
+
+
+def _submit_sub(sub_id: str, modes: list[str], fresh: bool) -> None:
+    job = {
+        "step": "subtitle",
+        "state": "running",
+        "progress": 0.0,
+        "message": "排队中（同一时间只处理一个视频）……",
+        "log": [],
+        "started": time.time(),
+        "finished": None,
+        "cancel": False,
+    }
+    with _lock:
+        old = JOBS.get(sub_id)
+        if old and old["state"] == "running":
+            raise HTTPException(409, "这个视频正在生成字幕")
+        JOBS[sub_id] = job
+
+    def log(msg: str) -> None:
+        job["log"] = (job["log"] + [msg])[-200:]
+        job["message"] = msg
+
+    def progress(value: float) -> None:
+        job["progress"] = max(0.0, min(1.0, float(value)))
+
+    def run() -> None:
+        try:
+            if job["cancel"]:
+                raise subs.Cancelled()
+            _do_subtitle(sub_id, modes, fresh, log, progress, lambda: job["cancel"])
+            job["state"] = "done"
+            job["progress"] = 1.0
+        except subs.Cancelled:
+            job["state"] = "error"
+            log("已停止。识别和已翻译的部分已保存，再点“生成字幕”会接着做。")
+        except Exception as exc:  # noqa: BLE001
+            job["state"] = "error"
+            log(f"出错：{exc}")
+            traceback.print_exc()
+        finally:
+            job["finished"] = time.time()
+            if job["state"] == "error":
+                _sub_update(sub_id, {"error": job["message"]})
+
+    sub_executor.submit(run)
+
+
+def _media_candidates() -> list[dict]:
+    """“浏览已下载视频”：视频下载页面和 SKY GUITAR 下载的视频。"""
+    by_path = {e.get("path"): k for k, e in _sub_history().items()}
+    out: list[dict] = []
+    for dl_id, e in sorted(_dl_history().items(), key=lambda kv: kv[1].get("created_at") or 0, reverse=True):
+        f = _dl_file(e)
+        if f and f.suffix.lower() in subs.MEDIA_EXTS:
+            out.append({
+                "source": "视频下载", "title": e.get("title") or f.stem, "path": str(f), "thumbnail": e.get("thumbnail"),
+                "duration": e.get("duration"), "size": f.stat().st_size, "sub_id": by_path.get(str(f)),
+            })
+    for vid, e in sorted(_load_downloads().items(), key=lambda kv: kv[1].get("downloaded_at") or 0, reverse=True):
+        f = Path(e.get("path") or "")
+        if e.get("path") and f.is_file():
+            meta = _load_meta(vid) if (LIBRARY / "videos" / vid).is_dir() else {}
+            out.append({
+                "source": "SKY GUITAR", "title": e.get("title") or f.stem, "path": str(f),
+                "thumbnail": meta.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                "duration": meta.get("duration"), "size": f.stat().st_size, "sub_id": by_path.get(str(f)),
+            })
+    return out
+
+
+@app.get("/api/sub/sources")
+def sub_sources() -> dict:
+    return {"items": _media_candidates()}
+
+
+@app.get("/api/fs")
+def fs_list(path: str | None = None) -> dict:
+    """“浏览本机其他视频”：列出一个文件夹里的子文件夹和音视频文件（只读）。"""
+    home = Path.home()
+    p = Path(path).expanduser() if path else home
+    if not p.is_absolute():
+        raise HTTPException(400, "请填写完整路径")
+    if p.is_file():
+        p = p.parent
+    if not p.is_dir():
+        raise HTTPException(404, f"文件夹不存在：{p}")
+    dirs, files = [], []
+    try:
+        for c in sorted(p.iterdir(), key=lambda c: c.name.lower()):
+            if c.name.startswith("."):
+                continue
+            try:
+                if c.is_dir():
+                    dirs.append(c.name)
+                elif c.suffix.lower() in subs.MEDIA_EXTS and c.is_file():
+                    files.append({"name": c.name, "path": str(c), "size": c.stat().st_size})
+            except OSError:
+                continue
+    except PermissionError as exc:
+        raise HTTPException(403, f"没有权限读取这个文件夹：{p}（macOS 可能需要在“系统设置 → 隐私与安全性”里允许终端访问）") from exc
+    shortcuts = [("主目录", home), ("桌面", home / "Desktop"), ("下载", home / "Downloads"), ("影片", home / "Movies"),
+                 ("视频下载目录", _dl_root()), ("SKY GUITAR 视频目录", _video_root())]
+    if Path("/Volumes").is_dir():
+        shortcuts.append(("外接磁盘", Path("/Volumes")))
+    return {
+        "path": str(p),
+        "parent": str(p.parent) if p.parent != p else None,
+        "dirs": dirs,
+        "files": files,
+        "shortcuts": [{"label": l, "path": str(d)} for l, d in shortcuts if d.is_dir()],
+    }
+
+
+class SubOpenBody(BaseModel):
+    path: str
+    title: str | None = None
+    thumbnail: str | None = None
+    duration: float | None = None
+
+
+@app.post("/api/sub/open")
+def sub_open(body: SubOpenBody) -> dict:
+    """载入一个视频：同一个文件只建一条记录，之前的识别 / 翻译结果继续用。"""
+    p = Path(body.path).expanduser()
+    if not p.is_absolute() or not p.is_file():
+        raise HTTPException(404, f"文件不存在：{body.path}")
+    if p.suffix.lower() not in subs.MEDIA_EXTS:
+        raise HTTPException(400, f"不是支持的音视频格式：{p.name}")
+    path = str(p.resolve())
+    for k, e in _sub_history().items():
+        if e.get("path") == path:
+            return _sub_view(k, _sub_update(k, {"opened_at": time.time()}) or e)
+    sub_id = "sub_" + os.urandom(6).hex()
+    entry = _sub_update(sub_id, {
+        "path": path,
+        "title": (body.title or "").strip() or p.stem,
+        "thumbnail": body.thumbnail,
+        "duration": body.duration,
+        "created_at": time.time(),
+        "opened_at": time.time(),
+        "files": {},
+    })
+    return _sub_view(sub_id, entry or {})
+
+
+@app.get("/api/sub")
+def sub_list() -> dict:
+    hist = sorted(_sub_history().items(), key=lambda kv: kv[1].get("opened_at") or kv[1].get("created_at") or 0, reverse=True)
+    st = _user_settings()
+    return {
+        "sub_dir": str(_sub_root()),
+        "asr": subs.ASR_ENGINES[st["asr_engine"]] + ("" if st["asr_engine"] == "groq" else f" · {st['local_asr_model']}"),
+        "llm": subs.llm_status(subs.load_llm_config(ROOT)),
+        "items": [_sub_view(k, v) for k, v in hist],
+    }
+
+
+@app.get("/api/sub/{sub_id}")
+def sub_get(sub_id: str) -> dict:
+    return _sub_view(sub_id, _sub_check(sub_id))
+
+
+class SubRunBody(BaseModel):
+    modes: list[str]
+    fresh: bool = False  # 重新识别和翻译
+
+
+@app.post("/api/sub/{sub_id}/run")
+def sub_run(sub_id: str, body: SubRunBody) -> dict:
+    entry = _sub_check(sub_id)
+    picked = set(body.modes)
+    if "bi" in picked:  # 双语字幕同时生成单独的中文、英文字幕
+        picked |= {"zh", "en"}
+    modes = [m for m in subs.SUB_MODES if m in picked]
+    if not modes:
+        raise HTTPException(400, "请至少选择一种字幕")
+    if not Path(entry.get("path") or "").is_file():
+        raise HTTPException(404, "视频文件不存在（可能已被移动或删除）")
+    if any(m in ("zh", "bi") for m in modes) and not subs.load_llm_config(ROOT).get("api_key"):
+        raise HTTPException(400, "翻译需要 Groq API Key：请在右上角“设置”里填写（在 console.groq.com/keys 免费创建）")
+    if _user_settings()["asr_engine"] == "groq" and not subs.load_llm_config(ROOT).get("api_key"):
+        raise HTTPException(400, "Groq 语音识别需要 API Key：请在右上角“设置”里填写，或改用本机识别")
+    if body.fresh:
+        _sub_cache(sub_id).unlink(missing_ok=True)
+    _sub_update(sub_id, {"error": None})
+    _submit_sub(sub_id, modes, body.fresh)
+    return _sub_view(sub_id, _sub_history()[sub_id])
+
+
+@app.post("/api/sub/{sub_id}/cancel")
+def sub_cancel(sub_id: str) -> dict:
+    _sub_check(sub_id)
+    job = JOBS.get(sub_id)
+    if job and job["state"] == "running":
+        job["cancel"] = True
+        job["message"] = "正在停止……"
+    return {"ok": True}
+
+
+@app.get("/api/sub/{sub_id}/media")
+def sub_media(sub_id: str) -> FileResponse:
+    f = Path(_sub_check(sub_id).get("path") or "")
+    if not f.is_file():
+        raise HTTPException(404, "视频文件不存在")
+    return FileResponse(f, media_type=mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+
+
+def _sub_file_of(sub_id: str, mode: str) -> Path:
+    if mode not in subs.SUB_MODES:
+        raise HTTPException(400, "无效的字幕种类")
+    p = _sub_files(_sub_check(sub_id)).get(mode)
+    if not p:
+        raise HTTPException(404, "还没有生成这种字幕")
+    return Path(p)
+
+
+@app.get("/api/sub/{sub_id}/vtt/{mode}")
+def sub_vtt(sub_id: str, mode: str) -> Response:
+    """网页播放器用的 WebVTT（由 srt 转换）。"""
+    text = _sub_file_of(sub_id, mode).read_text(encoding="utf-8", errors="replace")
+    return Response(subs.srt_to_vtt(text), media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sub/{sub_id}/srt/{mode}")
+def sub_srt(sub_id: str, mode: str) -> FileResponse:
+    f = _sub_file_of(sub_id, mode)
+    return FileResponse(f, media_type="application/x-subrip", filename=f.name, content_disposition_type="attachment")
+
+
+@app.post("/api/sub/{sub_id}/copy-beside")
+def sub_copy_beside(sub_id: str, overwrite: bool = False) -> dict:
+    """把生成的字幕复制到视频所在的文件夹（文件名与视频相同，播放器会自动加载）。不改动视频本身。"""
+    entry = _sub_check(sub_id)
+    src = Path(entry.get("path") or "")
+    files = _sub_files(entry)
+    if not files:
+        raise HTTPException(404, "还没有生成字幕")
+    copied, skipped = [], []
+    for m, p in files.items():
+        dst = src.with_name(f"{src.stem}.{subs.SUB_MODES[m][1]}.srt")
+        if dst.exists() and not overwrite:
+            skipped.append(dst.name)
+            continue
+        try:
+            shutil.copyfile(p, dst)
+        except OSError as exc:
+            raise HTTPException(400, f"复制失败（视频所在文件夹可能不可写）：{exc}") from exc
+        copied.append(dst.name)
+    return {"dir": str(src.parent), "copied": copied, "skipped": skipped}
+
+
+@app.delete("/api/sub/{sub_id}")
+def sub_delete(sub_id: str, delete_files: bool = False) -> dict:
+    """删除记录和识别缓存；delete_files=true 时同时删除生成的字幕文件。视频文件不会被删除。"""
+    entry = _sub_check(sub_id)
+    job = JOBS.get(sub_id)
+    if job and job["state"] == "running":
+        raise HTTPException(409, "正在生成字幕，先停止再删除")
+    if delete_files:
+        for p in _sub_files(entry).values():
+            Path(p).unlink(missing_ok=True)
+        d = Path(entry.get("out_dir") or "")
+        if entry.get("out_dir") and d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+    shutil.rmtree(LIBRARY / "subs" / sub_id, ignore_errors=True)
+    _sub_update(sub_id, None)
+    JOBS.pop(sub_id, None)
+    return {"ok": True}
+
+
+@app.post("/api/sub-llm/test")
+def sub_llm_test() -> dict:
+    """测试 Groq 翻译是否可用。"""
+    cfg = subs.load_llm_config(ROOT)
+    logs: list[str] = []
+    try:
+        zh = subs.translate_batch(cfg, ["Let's play this song slowly first."], [], "test", logs.append, lambda: False)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"{exc}" + (f"\n{chr(10).join(logs)}" if logs else "")) from exc
+    return {"ok": True, "result": zh[0], "log": logs}
+
+
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 
@@ -2011,8 +2503,10 @@ def main() -> None:
         DEFAULT_VIDEO_DIR = Path(args.video_dir).expanduser().resolve()
     print(f"视频保存目录：{_video_root()}")
 
-    if not shutil.which("ffmpeg"):
-        print("[警告] 未找到 ffmpeg，提取谱面会失败。macOS 可执行：brew install ffmpeg")
+    if not _find_exe("ffmpeg"):
+        print("[警告] 未找到 ffmpeg，提取谱面和视频配音会失败。macOS 可执行：brew install ffmpeg")
+    if not _js_runtimes():
+        print("[警告] 未找到 deno / node，下载 YouTube 视频可能报 403。macOS 可执行：brew install deno")
 
     import uvicorn
 

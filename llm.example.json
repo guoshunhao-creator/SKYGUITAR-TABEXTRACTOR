@@ -1,0 +1,27 @@
+{
+  "$comment": "复制为 llm.local.json 并填写 Groq 的 API Key（https://console.groq.com/keys），llm.local.json 不会提交到 git。视频配音（字幕）用的 Groq 配置：翻译按 models 的顺序使用，某个模型被限流时立刻换下一个，冷却结束后再用回来（Groq 免费额度按模型分别计算）；max_tokens 是该模型单次输出上限，写了时每批会少翻几条（qwen3.8-27b 免费额度每分钟只能输出 1000 token）；asr_model 是 Groq 的语音识别模型。改动后不用重启服务。",
+  "base_url": "https://api.groq.com/openai/v1",
+  "models": [
+    {
+      "model": "openai/gpt-oss-120b",
+      "extra_body": {
+        "reasoning_effort": "low"
+      }
+    },
+    {
+      "model": "openai/gpt-oss-20b",
+      "extra_body": {
+        "reasoning_effort": "low"
+      }
+    },
+    {
+      "model": "qwen/qwen3.8-27b",
+      "extra_body": {
+        "reasoning_effort": "none"
+      },
+      "max_tokens": 1000
+    }
+  ],
+  "asr_model": "whisper-large-v3",
+  "api_key": ""
+}

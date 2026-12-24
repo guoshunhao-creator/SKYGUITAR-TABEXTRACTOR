@@ -21,6 +21,9 @@ document.querySelectorAll(".mode").forEach((btn) => btn.addEventListener("click"
   $("#dl-mode").classList.add("hidden");
   $("#btn-dl").classList.remove("active");
   $("#dl-player").pause();
+  $("#sub-mode").classList.add("hidden");
+  $("#btn-sub").classList.remove("active");
+  $("#sub-player").pause();
   if (isEnh) {
     $("#player").pause();
     $("#audio").pause();

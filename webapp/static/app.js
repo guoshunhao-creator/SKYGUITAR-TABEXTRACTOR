@@ -898,6 +898,26 @@ async function openSettings() {
     $("#set-default-score-dir").textContent = st.default_score_dir;
     $("#set-dl-dir").value = st.dl_dir === st.default_dl_dir ? "" : st.dl_dir;
     $("#set-default-dl-dir").textContent = st.default_dl_dir;
+    $("#set-sub-dir").value = st.sub_dir === st.default_sub_dir ? "" : st.sub_dir;
+    $("#set-default-sub-dir").textContent = st.default_sub_dir;
+    const ae = $("#set-asr-engine");
+    ae.innerHTML = "";
+    for (const o of st.asr_engine_options) ae.append(el("option", { value: o.value, text: o.label }));
+    ae.value = st.asr_engine;
+    const lm = $("#set-local-asr");
+    lm.innerHTML = "";
+    for (const o of st.local_asr_model_options) lm.append(el("option", { value: o.value, text: o.label }));
+    lm.value = st.local_asr_model;
+    $("#set-local-asr-row").classList.toggle("hidden", ae.value !== "local");
+    const llm = st.llm;
+    $("#set-groq-key").value = "";
+    $("#set-groq-key").placeholder = llm.configured ? `已设置（${llm.key_hint}），留空保持不变` : "gsk_…";
+    $("#set-groq-clear").checked = false;
+    $("#set-groq-clear-row").classList.toggle("hidden", !llm.configured || llm.key_from_env);
+    $("#set-llm-info").textContent = llm.key_from_env
+      ? " 当前使用环境变量 GROQ_API_KEY，以它为准。"
+      : llm.configured ? ` 翻译模型：${llm.models.join("、")}（依次尝试）。` : " 还没有设置。";
+    $("#set-llm-result").textContent = "";
     $("#set-port").value = st.port;
     const ck = $("#set-cookies");
     ck.innerHTML = "";
@@ -913,6 +933,20 @@ async function openSettings() {
 }
 
 $("#btn-settings").addEventListener("click", openSettings);
+$("#set-asr-engine").addEventListener("change", () => {
+  $("#set-local-asr-row").classList.toggle("hidden", $("#set-asr-engine").value !== "local");
+});
+$("#set-llm-test").addEventListener("click", async () => {
+  const out = $("#set-llm-result");
+  if ($("#set-groq-key").value.trim()) { out.textContent = "请先点“保存”，再打开设置测试。"; return; }
+  out.textContent = "测试中……";
+  try {
+    const r = await api("/api/sub-llm/test", { method: "POST" });
+    out.textContent = `可用：“Let's play this song slowly first.” → “${r.result}”`;
+  } catch (err) {
+    out.textContent = `失败：${err.message}`;
+  }
+});
 $("#set-cancel").addEventListener("click", () => $("#settings-dlg").close());
 $("#settings-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -925,6 +959,11 @@ $("#settings-form").addEventListener("submit", async (e) => {
         video_dir: $("#set-video-dir").value.trim() || null,
         score_dir: $("#set-score-dir").value.trim() || null,
         dl_dir: $("#set-dl-dir").value.trim() || null,
+        sub_dir: $("#set-sub-dir").value.trim() || null,
+        asr_engine: $("#set-asr-engine").value,
+        local_asr_model: $("#set-local-asr").value,
+        groq_api_key: $("#set-groq-key").value.trim() || null,
+        groq_api_key_clear: $("#set-groq-clear").checked,
         port: $("#set-port").value ? Number($("#set-port").value) : null,
         cookies_browser: $("#set-cookies").value,
       },

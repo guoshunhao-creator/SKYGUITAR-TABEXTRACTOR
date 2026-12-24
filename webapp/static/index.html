@@ -12,6 +12,10 @@
     <h1>🎸 GuitarTabExtract</h1>
     <span class="sub">从 SKY GUITAR 视频提取可打印的吉他谱</span>
     <nav class="modes">
+      <button id="btn-sub" class="dl-btn" title="给英文视频生成中文 / 英文 / 中英双语字幕">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2m0 2v10h16V7zm2 3h5v2H6zm7 0h5v2h-5zm-7 3h9v2H6zm11 0h1v2h-1z"/></svg>
+        视频配音
+      </button>
       <button id="btn-dl" class="dl-btn" title="下载 YouTube / Bilibili 视频">
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M11 3h2v9.17l3.59-3.58L18 10l-6 6-6-6 1.41-1.41L11 12.17zM5 18h14v2H5z"/></svg>
         视频下载
@@ -50,6 +54,23 @@
         <input id="set-dl-dir" placeholder="完整路径">
         <span class="muted">缺省：<code id="set-default-dl-dir"></code>（留空即使用缺省目录）。只用于右上角“视频下载”页面下载的 YouTube / Bilibili 视频，和上面 SKY GUITAR 的视频保存目录分开。</span>
       </label>
+      <label class="field">“视频配音”字幕保存目录
+        <input id="set-sub-dir" placeholder="完整路径">
+        <span class="muted">缺省：<code id="set-default-sub-dir"></code>（留空即使用缺省目录）。生成的 .srt 字幕放在这里，每个视频一个文件夹；原视频不会被改动。</span>
+      </label>
+      <label class="field">“视频配音”语音识别
+        <select id="set-asr-engine"></select>
+        <span class="muted">Groq Whisper 把音轨上传到 Groq 识别，免费额度内不收费；本机识别不联网，但要先安装 faster-whisper（<code>.venv/bin/pip install faster-whisper</code>），速度取决于电脑。</span>
+      </label>
+      <label class="field" id="set-local-asr-row">本机识别模型
+        <select id="set-local-asr"></select>
+      </label>
+      <div class="field">“视频配音”用的 Groq API Key（语音识别和翻译）
+        <span class="row"><input id="set-groq-key" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…" class="grow-input">
+          <label class="hidden" id="set-groq-clear-row"><input type="checkbox" id="set-groq-clear"> 清除</label></span>
+        <span class="muted">在 <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> 免费注册后创建；免费额度内不收费。保存在本机项目目录的 <code>llm.local.json</code>，不会上传到 GitHub。<span id="set-llm-info"></span></span>
+        <span class="row"><button type="button" id="set-llm-test" class="small ghost">测试翻译</button><span id="set-llm-result" class="muted"></span></span>
+      </div>
       <label class="field">下载时使用浏览器 cookies
         <select id="set-cookies"></select>
         <span class="muted">平时不需要。只有下载报错“需要登录 / 确认不是机器人”、或遇到年龄限制视频时，选一个已登录 YouTube 的浏览器。
@@ -402,9 +423,90 @@
     </div>
   </dialog>
 
+  <main id="sub-mode" class="enhance dl-page sub-page hidden">
+    <div class="step">
+      <div class="step-title"><span class="num">1</span>选择视频<span class="badge">英文视频 → 英文 / 中文 / 中英双语字幕</span></div>
+      <div class="step-body">
+        <div class="row">
+          <button id="sub-browse-dl" class="small">浏览已下载视频</button>
+          <button id="sub-browse-fs" class="small ghost">浏览本机其他视频</button>
+          <span class="muted">字幕另存为单独的 .srt 文件，原视频不会被改动。</span>
+        </div>
+        <div id="sub-sources" class="sub-sources hidden">
+          <input id="sub-src-search" type="search" placeholder="搜索已下载的视频……" autocomplete="off">
+          <ul id="sub-src-list" class="dl-list"></ul>
+          <p id="sub-src-empty" class="muted hidden">还没有已下载的视频。可以先在“视频下载”页面下载，或点“浏览本机其他视频”。</p>
+        </div>
+      </div>
+    </div>
+    <div class="step" id="sub-current-step">
+      <div class="step-title"><span class="num">2</span>生成字幕<span class="badge" id="sub-engine"></span></div>
+      <div class="step-body">
+        <p id="sub-none" class="muted">先在上面选择一个视频。</p>
+        <div id="sub-current" class="sub-current hidden">
+          <div class="sub-head">
+            <div class="dl-info">
+              <div class="t" id="sub-title"></div>
+              <div class="m path" id="sub-path"></div>
+            </div>
+          </div>
+          <video id="sub-player" class="player" controls preload="metadata" crossorigin="anonymous"></video>
+          <div id="sub-track-bar" class="sub-track-bar hidden" role="group" aria-label="播放时显示的字幕">
+            <span class="muted">字幕：</span>
+            <span id="sub-track-btns" class="seg"></span>
+          </div>
+          <p id="sub-noplay" class="muted hidden">浏览器不能直接播放这种格式（如 mkv / avi），但可以照常生成字幕。</p>
+          <div class="row sub-opts">
+            <span>生成：</span>
+            <label><input type="checkbox" name="sub-mode" value="zh"> 中文字幕</label>
+            <label><input type="checkbox" name="sub-mode" value="en"> 英文字幕</label>
+            <label title="同时生成中文、英文、中英双语三份字幕"><input type="checkbox" name="sub-mode" value="bi"> 中英双语字幕（含单独的中文、英文）</label>
+            <label class="muted" title="忽略之前的识别和翻译结果，从头再做"><input type="checkbox" id="sub-fresh"> 重新识别和翻译</label>
+          </div>
+          <div class="row">
+            <button id="sub-run">生成字幕</button>
+            <button id="sub-cancel" class="ghost hidden">停止</button>
+            <span id="sub-error" class="error hidden"></span>
+          </div>
+          <div id="sub-job" class="job hidden"><div id="sub-job-msg"></div><div class="bar"><div></div></div>
+            <details id="sub-log-box" class="sub-log"><summary>实时日志<span id="sub-log-count" class="muted"></span></summary><pre id="sub-job-log"></pre></details>
+          </div>
+          <div id="sub-files" class="sub-files hidden">
+            <div class="row">
+              <span>已生成的字幕：</span>
+              <button id="sub-copy" class="small ghost" title="复制到视频所在的文件夹，文件名和视频相同，IINA / VLC 等播放器会自动加载">复制到视频所在文件夹</button>
+            </div>
+            <ul id="sub-file-list" class="sub-file-list"></ul>
+          </div>
+        </div>
+        <p class="muted">字幕保存到：<code id="sub-dir"></code>（在右上角“设置”里修改）。</p>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-title">字幕记录<span class="badge" id="sub-count"></span></div>
+      <div class="step-body">
+        <ul id="sub-list" class="dl-list"></ul>
+        <p id="sub-empty" class="muted">还没有记录。</p>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="fs-dlg" class="dialog fs-dlg">
+    <h3>选择本机的视频</h3>
+    <div class="fs-shortcuts" id="fs-shortcuts"></div>
+    <form id="fs-form" class="row fs-path">
+      <button type="button" id="fs-up" class="small ghost" title="上一级">↑</button>
+      <input id="fs-path" placeholder="文件夹的完整路径，回车打开" spellcheck="false">
+    </form>
+    <p id="fs-error" class="error hidden"></p>
+    <ul id="fs-list" class="fs-list"></ul>
+    <div class="dlg-actions"><button type="button" id="fs-close" class="ghost">取消</button></div>
+  </dialog>
+
   <script src="app.js"></script>
   <script src="links.js"></script>
   <script src="enhance.js"></script>
   <script src="dl.js"></script>
+  <script src="sub.js"></script>
 </body>
 </html>

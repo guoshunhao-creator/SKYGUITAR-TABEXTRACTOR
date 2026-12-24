@@ -4,6 +4,8 @@ imagehash>=4.3.1
 pypdf>=4.0.0
 pypdfium2>=4.0  # PDF 清晰化工具：渲染页面
 yt-dlp[default]>=2026.11.23  # 2026.11.23 起修复 YouTube n challenge 求解；[default] 附带求解脚本 yt-dlp-ejs
+certifi  # HTTPS 根证书：视频配音调用 Groq 接口时使用（python.org 安装的 Python 可能缺少）
+# 视频配音的本机离线识别是可选的，需要时再装：.venv/bin/pip install faster-whisper
 # 网页界面
 fastapi>=0.110
 uvicorn>=0.29

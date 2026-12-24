@@ -7,11 +7,14 @@ const dl = { timer: null, items: [], playing: null, probes: [], probeSeq: 0 };
 function dlShow() {
   document.querySelectorAll(".mode").forEach((b) => b.classList.remove("active"));
   $("#btn-dl").classList.add("active");
+  $("#btn-sub").classList.remove("active");
   $("#video-mode").classList.add("hidden");
   $("#enhance-mode").classList.add("hidden");
+  $("#sub-mode").classList.add("hidden");
   $("#dl-mode").classList.remove("hidden");
   $("#player").pause();
   $("#audio").pause();
+  $("#sub-player").pause();
   dlLoad();
   $("#dl-url").focus();
 }
@@ -32,6 +35,7 @@ async function dlLoad() {
   $("#dl-dir").textContent = data.dl_dir;
   dl.items = data.items;
   dlRender();
+  if (dl.probes.length) dlRenderProbes(); // 下载状态变了，更新解析结果里的“已下载”标识
   const running = data.items.some((x) => x.job && x.job.state === "running");
   clearTimeout(dl.timer);
   if (running && dlVisible()) dl.timer = setTimeout(dlLoad, 1000);
@@ -165,11 +169,21 @@ function dlRenderProbes() {
       sel.value = pr.choice || dlPickDefault(d.options);
       sel.addEventListener("change", () => { pr.choice = sel.value; });
       pr.choice = sel.value;
+      // 同一个视频在下载记录里：已下载（文件还在）或正在下载
+      const same = d.vkey ? dl.items.filter((it) => it.vkey === d.vkey) : [];
+      const done = same.filter((it) => it.exists);
+      const busy = same.some((it) => it.job && it.job.state === "running");
+      const badges = [];
+      if (done.length) {
+        const fmts = [...new Set(done.map((it) => it.resolution || it.format_label))].join("、");
+        badges.push(el("span", { class: "tag ok", text: `已下载${fmts ? ` · ${fmts}` : ""}`, title: done.map((it) => it.path).join("\n") }));
+      }
+      if (busy) badges.push(el("span", { class: "tag", text: "下载中" }));
       info.append(
         el("div", { class: "t", text: d.title, title: d.url }),
-        el("div", { class: "m", text: [d.site_label, d.uploader, fmtDuration(d.duration)].filter(Boolean).join(" · ") }),
+        el("div", { class: "m" }, [...badges, [d.site_label, d.uploader, fmtDuration(d.duration)].filter(Boolean).join(" · ")]),
       );
-      actions.append(sel, el("button", { class: "small", text: "下载", onclick: () => dlStart(pr) }));
+      actions.append(sel, el("button", { class: "small", text: done.length ? "再次下载" : "下载", onclick: () => dlStart(pr) }));
     }
     actions.append(remove);
     list.append(el("li", { class: `dl-item ${pr.state === "error" ? "err" : ""}` }, [thumb, info, actions]));
@@ -202,7 +216,7 @@ async function dlStart(pr) {
   try {
     await api("/api/dl", {
       method: "POST",
-      body: { url: d.url, format: pr.choice, title: d.title, thumbnail: d.thumbnail, duration: d.duration, uploader: d.uploader },
+      body: { url: d.url, format: pr.choice, title: d.title, thumbnail: d.thumbnail, duration: d.duration, uploader: d.uploader, vkey: d.vkey },
     });
     localStorage.setItem("gte-dl-format", pr.choice);
     dlRemoveProbe(pr.key);

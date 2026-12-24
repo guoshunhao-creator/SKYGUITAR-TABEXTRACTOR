@@ -9,6 +9,7 @@ A small guitar-score tool that runs on your own machine and is used from the bro
 - **My Videos / My Scores**: everything you downloaded or saved is listed, survives restarts, and can be viewed, printed or deleted at any time.
 - **Video + Score**: link a score to a video, then watch the performance while reading the score. You can slow the video down to practise along.
 - **Video Download**: paste a YouTube or Bilibili link to download the video to your machine. Its folder is set separately from the SKY GUITAR video folder.
+- **Video Subtitles (视频配音)**: automatically creates **Chinese, English or bilingual Chinese–English subtitles** (.srt) for English videos. Speech recognition and translation use Groq’s free tier, and the original video is never modified.
 
 > ⚠️ The install and start scripts **currently support macOS only** (Apple Silicon / Intel). On other systems, see [Manual setup](#manual-setup-other-systems-untested).
 >
@@ -26,6 +27,7 @@ A small guitar-score tool that runs on your own machine and is used from the bro
   - [My Videos and My Scores](#my-videos-and-my-scores)
   - [Video + Score: watch while you read](#video--score-watch-while-you-read)
   - [Video Download: YouTube / Bilibili](#video-download-youtube--bilibili)
+  - [Video Subtitles: Chinese / English subtitles](#video-subtitles-chinese--english-subtitles)
   - [Settings](#settings)
   - [Where data is stored](#where-data-is-stored)
 - [Installation & Startup Details](#-installation--startup-details)
@@ -45,7 +47,7 @@ A small guitar-score tool that runs on your own machine and is used from the bro
 curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXTRACTOR/main/install.sh | bash
 ```
 
-The script installs everything needed (Homebrew, Python, ffmpeg) and puts the project in `~/GuitarTabExtract`.
+The script installs everything needed (Homebrew, Python, ffmpeg, deno) and puts the project in `~/GuitarTabExtract`.
 
 **2. Start**: open `~/GuitarTabExtract` in Finder and **double-click `start.command`**, or run in Terminal:
 
@@ -58,7 +60,9 @@ cd ~/GuitarTabExtract
 
 Then open http://127.0.0.1:8765 in your browser.
 
-**3. Upgrade**: run the install command from step 1 again. Your videos, scores and settings are kept.
+**3. Upgrade**: run the install command from step 1 again. Your videos, scores, subtitles and settings are kept.
+
+**4. (Optional) Video Subtitles**: to create subtitles, sign up for free at [console.groq.com/keys](https://console.groq.com/keys), create an API key and enter it as **Groq API Key** under **⚙ Settings** in the web page. Skip this if you only use the other features.
 
 ---
 
@@ -71,7 +75,8 @@ Then open http://127.0.0.1:8765 in your browser.
 | Area | Purpose |
 | --- | --- |
 | Top: **Video → Score (视频提取曲谱) / PDF Enhance (PDF 清晰化)** | Switch between the two tools |
-| Top right: **⚙ gear** | Settings (resolution, folders, port, cookies) |
+| Top right: **⚙ gear** | Settings (resolution, folders, Groq API key, port, cookies) |
+| Top: **Video Subtitles (视频配音)**, leftmost | Opens the subtitle page: Chinese / English / bilingual subtitles for English videos |
 | Top: **Video Download (视频下载)**, left of Video → Score | Opens the download page for YouTube / Bilibili links; click **Video → Score** or **PDF Enhance** at the top to go back |
 | Left: four tabs | **Channel (频道曲目)**, **My Videos (我的视频)**, **My Scores (我的曲谱)**, **Video + Score (视频+曲谱)**. Each tab keeps its own search text and scroll position. The last three have a **Sort (排序)** button: **by download / creation time (下载时间 / 生成时间)**, **by title (标题)** or **by popularity (查看热度)**, which is how many times you opened the item from the list, counted on this machine only. Pick the current option again to reverse the order. Each tab remembers its choice |
 | The thin **‹ / ›** strip at the list’s right edge | Collapse / expand the left list to give videos and scores more room; the choice is remembered |
@@ -177,9 +182,31 @@ Click **Video Download (视频下载)** at the top, to the left of **Video → S
 
 > Only download videos you have the right to keep, for personal study, and follow each site’s terms of service and copyright rules.
 
+### Video Subtitles: Chinese / English subtitles
+
+Click **Video Subtitles (视频配音)**, the leftmost button at the top. The program recognises the English speech in a video, translates it into Chinese with a large language model, and writes `.srt` subtitle files. **The original video is only read, never changed**; subtitles are separate files.
+
+**Before you start**: enter a **Groq API Key** under **⚙ Settings** (create one for free at [console.groq.com/keys](https://console.groq.com/keys)), then click **Test translation (测试翻译)** to check it works. Recognition and translation both run within Groq’s free tier and need an internet connection.
+
+- **① Choose a video**:
+  - **Browse downloaded videos (浏览已下载视频)**: lists videos from the Video Download page and from SKY GUITAR, with a search box; videos that already have subtitles are marked “已有字幕”.
+  - **Browse other videos on this Mac (浏览本机其他视频)**: opens a file browser with shortcuts (home, Desktop, Downloads, Movies, external drives), or type a folder path. Only audio / video files are shown (mp4, mkv, mov, webm, mp3, m4a, …).
+  - Once loaded, the video plays right in the page. Formats the browser can’t play (mkv, avi, …) can’t be previewed, but subtitles still work.
+- **② Create subtitles**: tick **Chinese (中文字幕)**, **English (英文字幕)** and/or **Bilingual (中英双语字幕)** (several at once; your choice is remembered) and click **Create subtitles (生成字幕)**. Choosing bilingual also creates separate Chinese and English subtitles, three files in all. Progress is shown, and you can **Stop (停止)** at any time.
+  - Steps: extract the audio → recognise English (split into subtitle lines at sentences and pauses) → join lines that split a sentence back into whole sentences, and translate as many sentences per call as Groq’s per-minute quota allows (usually 60–100 per batch, about a dozen calls for a 1000-sentence video), with the previous two sentences as context → cut each Chinese sentence back into its original subtitle lines in proportion to the English lengths, preferring punctuation and particles and never splitting English phrases or 《》 titles (no LLM involved) → write the subtitle files.
+  - Recognition and translation results are cached: creating another kind of subtitle, or clicking **Create subtitles** again after stopping or an error, carries on from where it was without recognising again. To start over, tick **Recognise and translate again (重新识别和翻译)**.
+  - When done, buttons right below the player — **Subtitles: off / Chinese / English / bilingual (不显示 / 中文 / 英文 / 中英双语)** — switch the subtitles with one click, and your choice is remembered; each file can be saved with **Save to computer (另存到电脑)**.
+  - **Copy next to the video (复制到视频所在文件夹)**: copies the subtitles into the video’s folder with the same name as the video (e.g. `Lesson.zh.srt`), so players such as IINA and VLC load them automatically. You are asked before an existing file is overwritten.
+- **Subtitle history (字幕记录)**: lists the videos you processed and their subtitles, with **Load (载入)** and **Delete (删除)**. When deleting you choose whether to delete the subtitle files too; the video itself is never deleted.
+- **Location**: `subtitles/<video file name>/` in the project by default, with files such as `<video>.zh.srt`, `.en.srt` and `.zh-en.srt` (bilingual: Chinese on top, English below). Change it with **Subtitle folder (“视频配音”字幕保存目录)** in Settings.
+- **Recognition**: **Groq Whisper** (`whisper-large-v3`, cloud, fast and accurate) by default. In Settings you can switch to **local faster-whisper** instead: it works offline but must be installed first (`.venv/bin/pip install faster-whisper`), downloads a model on first use, and its speed depends on your computer. Translation always needs Groq.
+- **Translation models**: `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and `qwen/qwen3.8-27b`, in that order. Groq’s free tier is counted per model: when one is rate-limited the program **switches to the next one at once** and goes back to it once it recovers; it only waits when every model is rate-limited. Before sending, it checks the remaining quota Groq reported and switches models or waits instead of getting rejected; with qwen, whose single-response limit is small, batches shrink to about 20 sentences. The live log shows how many tokens each batch used, how many are left this minute and how many requests remain today. Recognition works the same way: `whisper-large-v3` falls back to `whisper-large-v3-turbo`. To change the models or their order, edit `llm.local.json` in the project folder (format in `llm.example.json`); no restart needed.
+
+> The audio track is uploaded to Groq for recognition. Only process videos you have the right to use; subtitles are for personal study only.
+
 ### Settings
 
-Open with the gear icon at the top right. Settings are stored in `library/settings.json`.
+Open with the gear icon at the top right. Settings are stored in `library/settings.json` (except the Groq API key, see the table).
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -187,23 +214,29 @@ Open with the gear icon at the top right. Settings are stored in `library/settin
 | Video folder | `downloadedVideo/` in the project | Affects new downloads only; existing videos keep working |
 | Score folder | `savedScores/` in the project | Affects newly saved scores only; existing ones keep working |
 | Folder for the Video Download page | `downloads/` in the project | Used only by the **Video Download** page (YouTube / Bilibili links), separate from the SKY GUITAR video folder above; affects new downloads only |
+| Subtitle folder | `subtitles/` in the project | Affects newly created subtitles only |
+| Speech recognition for Video Subtitles | Groq Whisper | Or local faster-whisper (install separately), with a choice of local model (base.en / small.en / medium.en / large-v3) |
+| Groq API Key | none | Needed for recognition and translation in Video Subtitles. Stored in `llm.local.json` in the project folder (readable only by you, not in git). Leave empty to keep it; tick “清除” to remove it |
 | Use browser cookies for downloads | Off | If YouTube asks you to confirm you’re not a bot or to sign in, choose the browser you use YouTube in (Chrome, Safari, …) |
 | Web port | 8765 | Takes effect after a restart; `--port` on the command line wins |
 
 ### Where data is stored
 
-All of these are listed in `.gitignore`, so they never go into the repository.
+All of these files and folders are listed in `.gitignore`, so they never go into the repository.
 
 | Location | Contents |
 | --- | --- |
 | `downloadedVideo/` | Downloaded videos (named by title) |
 | `savedScores/` | PDFs in My Scores |
 | `downloads/` | YouTube / Bilibili videos from the **Video Download** page |
+| `subtitles/` | Subtitles from **Video Subtitles**, one folder per video |
+| `llm.local.json` | Groq API key and translation model settings |
 | `library/channel.json` | Channel video list |
 | `library/downloads.json`, `library/scores.json` | Download list, score list |
 | `library/settings.json` | Settings |
 | `library/links.json` | Score–video links (only those you set by hand; video scores are linked automatically) |
 | `library/dl_history.json` | History of the **Video Download** page |
+| `library/sub_history.json`, `library/subs/<record ID>/` | **Video Subtitles** history, and cached recognition / translation results |
 | `library/views.json` | How many times each video, score and video + score was opened from the list (for sorting by popularity) |
 | `library/videos/<video id>/` | Extracted rows, generated PDF and waveform for each video |
 | `library/enhance/<job id>/` | PDF Enhance working files: a copy of the uploaded file, extracted pages, result |
@@ -218,11 +251,11 @@ All of these are listed in `.gitignore`, so they never go into the repository.
 `install.sh` does the following, in order:
 
 1. Checks for / installs the Xcode Command Line Tools (for `git`) and [Homebrew](https://brew.sh). The first Homebrew install asks for your login password.
-2. Installs **Python 3.11+** and **ffmpeg** with Homebrew. The Python that ships with macOS is too old.
+2. Installs **Python 3.11+**, **ffmpeg** and **deno** with Homebrew. The Python that ships with macOS is too old; deno is the JavaScript runtime yt-dlp needs to download YouTube videos (skipped if node is installed).
 3. Clones the project into `~/GuitarTabExtract`, or updates it if it is already there.
-4. Creates a `.venv` virtual environment and installs `requirements.txt`.
+4. Creates a `.venv` virtual environment and installs `requirements.txt`; on the first install it creates `llm.local.json` from `llm.example.json`.
 
-It is safe to run again: anything already installed is skipped.
+It is safe to run again: anything already installed is skipped, and your data, settings and Groq API key are kept.
 
 To install somewhere else, set `GTE_DIR`:
 
@@ -232,7 +265,7 @@ curl -fsSL https://raw.githubusercontent.com/guoshunhao-creator/SKYGUITAR-TABEXT
 
 ### Already cloned with git
 
-Run `./setup.sh` in the project folder. It checks for / installs ffmpeg, creates `.venv`, and installs or upgrades the dependencies.
+Run `./setup.sh` in the project folder. It checks for / installs ffmpeg and deno, creates `.venv`, and installs or upgrades the dependencies. Run it again after updating the code (`git pull`) so that new dependencies get installed.
 
 ### Start and stop
 
@@ -256,12 +289,15 @@ Server options (you can also start it directly with `.venv/bin/python -m webapp.
 | `--video-dir /path` | Default video folder (or the `GTE_VIDEO_DIR` environment variable) |
 | `--open` | Open the browser after starting |
 
-The `GTE_LIBRARY=/path` environment variable moves the `library/` data folder. `GTE_SCORE_DIR` and `GTE_DL_DIR` set the default score folder and the default folder for the Video Download page (a folder chosen in Settings wins).
+The `GTE_LIBRARY=/path` environment variable moves the `library/` data folder. `GTE_SCORE_DIR`, `GTE_DL_DIR` and `GTE_SUB_DIR` set the default score folder, the default folder for the Video Download page and the default subtitle folder (a folder chosen in Settings wins). `GROQ_API_KEY` can replace the Groq API key in Settings (if set, it wins); `GTE_LLM_CONFIG=/path/llm.json` moves the Groq config file.
 
 ### Requirements
 
 - **Python 3.11+**
-- **ffmpeg**: needed for frame extraction and waveforms.
+- **ffmpeg**: needed for frame extraction, waveforms, and extracting audio for Video Subtitles.
+- **deno** (or node): needed to download YouTube videos; yt-dlp uses it to solve YouTube’s signature challenge. Without it, YouTube downloads often fail with 403.
+- **Groq API Key**: needed only for Video Subtitles; free to create.
+- **faster-whisper**: optional, only for local recognition in Video Subtitles: `.venv/bin/pip install faster-whisper`.
 - **tesseract**: optional, only needed for the command-line `--check-measures`; install with `brew install tesseract`.
 
 ### Manual setup (other systems, untested)
@@ -272,6 +308,8 @@ source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 # install ffmpeg — Ubuntu: sudo apt install -y ffmpeg; Windows: winget install Gyan.FFmpeg
+# install deno (for YouTube downloads) — see https://docs.deno.com/runtime/getting_started/installation/
+cp llm.example.json llm.local.json   # for Video Subtitles; the API key can be entered in Settings
 python -m webapp.server --open
 ```
 
@@ -375,7 +413,17 @@ The web UI downloads videos for you. If you want a local copy first, so you can 
 
 **A YouTube download fails with 403, or says “Sign in to confirm you’re not a bot”**
 1. Upgrade yt-dlp first: `.venv/bin/python -m pip install -U yt-dlp`.
-2. If it still fails, set “Use browser cookies for downloads” in Settings to a browser where you are signed in to YouTube. The first time Chrome cookies are read, macOS asks for your keychain password.
+2. Make sure deno is installed: run `deno --version` in Terminal; if it is missing, run `brew install deno` and restart the server. A “未找到 deno / node” warning in the startup log means it is missing.
+3. If it still fails, set “Use browser cookies for downloads” in Settings to a browser where you are signed in to YouTube. The first time Chrome cookies are read, macOS asks for your keychain password.
+
+**Video Subtitles says “没有设置 Groq API Key” (no Groq API key) or “API Key 无效（401）” (invalid key)**
+Enter the Groq API key again under **⚙ Settings** (create one at [console.groq.com/keys](https://console.groq.com/keys)), save, then click **Test translation** to check.
+
+**Video Subtitles shows “被限流，N 秒后重试” (rate-limited, retrying in N seconds)**
+This is just a log message, not an error. Groq’s free tier has per-minute and per-day limits for each model; when one model is rate-limited the program switches to another straight away and returns to it once it recovers. If every model has used up the day’s quota, it stops and tells you; finished parts are saved, so click **Create subtitles** again the next day to carry on.
+
+**Video Subtitles says “没有识别到英文语音” (no English speech found)**
+The video has no voice (instrumental only), or the speech isn’t English. Purely instrumental parts never get subtitles.
 
 **“没有在视频中找到浅色乐谱面板” (no light score panel found in the video)**
 The video doesn’t use the usual light-panel layout. Enter a manual crop under **Advanced**, e.g. `iw:ih*0.45:0:ih*0.55`, which takes the bottom 45% of the frame.
@@ -397,6 +445,9 @@ Choose another port in Settings, or run `./start.sh --port 9000`.
 **ffmpeg not found**
 Run `brew install ffmpeg`.
 
+**deno / node not found**
+Run `brew install deno`, then restart the server.
+
 **A Chinese title shows up as boxes**
 Add `--title-font /System/Library/Fonts/PingFang.ttc` on the command line.
 
@@ -406,7 +457,7 @@ Add `--title-font /System/Library/Fonts/PingFang.ttc` on the command line.
 
 ```text
 GuitarTabExtract/
-├── webapp/              # Web UI: FastAPI backend (server.py) + static frontend (static/)
+├── webapp/              # Web UI: FastAPI backend (server.py), Video Subtitles (subtitles.py) + static frontend (static/)
 ├── tab_snap.py          # Video download/load, frame extraction, dedup, PDF export
 ├── panel_detect.py      # Automatic panel detection (position, time range, fingering overlay)
 ├── dedup_tabs.py        # Second-pass dedup, highlight cleanup, OCR check, title & A4 layout
@@ -417,9 +468,11 @@ GuitarTabExtract/
 ├── start.sh / stop.sh   # Start (foreground / -b background) and stop (macOS only)
 ├── start.command        # Double-click in Finder to start
 ├── requirements.txt     # Python dependencies
+├── llm.example.json     # Sample Groq config for Video Subtitles (llm.local.json is the real local config, not in git)
 ├── downloadedVideo/     # Downloaded videos (not in git)
 ├── savedScores/         # My Scores (not in git)
 ├── downloads/           # Videos from the Video Download page (not in git)
+├── subtitles/           # Subtitles from Video Subtitles (not in git)
 ├── library/             # Web UI data (not in git)
 ├── mp4/ · pdf/          # Input / output folders for the command line (not in git)
 └── README.md · README.zh-CN.md
