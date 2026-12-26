@@ -288,16 +288,92 @@ def clean_title(title: str) -> str:
     return t.strip() or title.strip()
 
 
+def _conda_bin_dirs() -> list[Path]:
+    """Anaconda / Miniconda 各环境的 bin 目录。
+    读取 conda 自己记录的环境清单 ~/.conda/environments.txt（装在外接盘等非常规位置也能找到），
+    再加上当前激活的环境和常见安装位置。pkgs/ 里的包缓存缺少依赖库，不能直接运行，所以不找。"""
+    roots: list[Path] = []
+    for var in ("CONDA_PREFIX", "CONDA_PREFIX_1"):
+        if os.environ.get(var):
+            roots.append(Path(os.environ[var]))
+    if os.environ.get("CONDA_EXE"):  # <conda>/bin/conda
+        roots.append(Path(os.environ["CONDA_EXE"]).parent.parent)
+    try:
+        for line in (Path.home() / ".conda" / "environments.txt").read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                roots.append(Path(line.strip()))
+    except OSError:
+        pass
+    home = Path.home()
+    for name in ("anaconda3", "miniconda3", "miniforge3", "mambaforge"):
+        roots += [home / name, Path("/opt") / name, Path("/usr/local") / name]
+    roots.append(Path("/opt/homebrew/Caskroom/miniconda/base"))
+    dirs: list[Path] = []
+    for r in roots:
+        dirs.append(r / "bin")
+        envs = r / "envs"
+        if envs.is_dir():
+            try:
+                dirs += sorted(e / "bin" for e in envs.iterdir())
+            except OSError:
+                pass
+    return dirs
+
+
+def _exe_works(path: str) -> bool:
+    """确认文件能真正运行（避免找到缺少依赖库的残缺程序）。"""
+    try:
+        r = subprocess.run([path, "-version"], capture_output=True, timeout=10, check=False)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+_EXE_CACHE: dict[str, str | None] = {}
+
+
 def _find_exe(name: str) -> str | None:
-    """在 PATH 和 Homebrew 常见目录中找可执行文件（从 Finder 启动时 PATH 可能不全）。"""
-    found = shutil.which(name)
-    if found:
-        return found
+    """找可执行文件：环境变量指定 → PATH → Homebrew 常见目录 → Anaconda / Miniconda 环境。
+    从 Finder 启动或换了终端时 PATH 可能不全，所以不能只看 PATH。
+    ffmpeg / ffprobe 可以用环境变量 GTE_FFMPEG 指定（填程序路径或所在目录）。"""
+    if name in _EXE_CACHE:
+        return _EXE_CACHE[name]
+    found: str | None = None
+    check = name in ("ffmpeg", "ffprobe")
+    cands: list[Path] = []
+    if check and os.environ.get("GTE_FFMPEG"):
+        g = Path(os.environ["GTE_FFMPEG"]).expanduser()
+        cands.append(g / name if g.is_dir() else g.with_name(name))
+    w = shutil.which(name)
+    if w:
+        cands.append(Path(w))
     for d in ("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".deno" / "bin")):
-        p = Path(d) / name
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
-    return None
+        cands.append(Path(d) / name)
+    if check:
+        cands += [d / name for d in _conda_bin_dirs()]
+    seen: set[str] = set()
+    for p in cands:
+        sp = str(p)
+        if sp in seen:
+            continue
+        seen.add(sp)
+        if p.is_file() and os.access(p, os.X_OK) and (not check or _exe_works(sp)):
+            found = sp
+            break
+    _EXE_CACHE[name] = found
+    return found
+
+
+def _ensure_tools_on_path() -> None:
+    """把找到的 ffmpeg 所在目录加到 PATH 最前面，
+    这样 panel_detect、tab_snap、yt-dlp 等直接按名字调用 ffmpeg 的地方也能找到它。"""
+    for name in ("ffmpeg", "ffprobe"):
+        exe = _find_exe(name)
+        if exe:
+            d = str(Path(exe).parent)
+            parts = os.environ.get("PATH", "").split(os.pathsep)
+            if d not in parts:
+                os.environ["PATH"] = os.pathsep.join([d, *parts])
 
 
 def _js_runtimes() -> dict[str, dict]:
@@ -744,7 +820,7 @@ def get_waveform(video_id: str) -> FileResponse:
         tmp = out.with_name("waveform.tmp.png")
         result = subprocess.run(
             [
-                shutil.which("ffmpeg") or "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                _find_exe("ffmpeg") or "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-i", str(path), "-vn",
                 "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1600x140:scale=sqrt:colors=0x5b6b7a",
                 "-frames:v", "1", str(tmp),
@@ -2524,8 +2600,15 @@ def main() -> None:
     print(f"GuitarTabExtract {APP_VERSION or '（版本未知）'}")
     print(f"视频保存目录：{_video_root()}")
 
-    if not _find_exe("ffmpeg"):
-        print("[警告] 未找到 ffmpeg，提取谱面和视频配音会失败。macOS 可执行：brew install ffmpeg")
+    _ensure_tools_on_path()
+    ff = _find_exe("ffmpeg")
+    if ff:
+        print(f"ffmpeg：{ff}")
+    else:
+        print(
+            "[警告] 未找到 ffmpeg，提取谱面和视频配音会失败。macOS 可执行：brew install ffmpeg；"
+            "已装在别处时可用环境变量指定，如 GTE_FFMPEG=/路径/bin/ffmpeg ./start.sh"
+        )
     if not _js_runtimes():
         print("[警告] 未找到 deno / node，下载 YouTube 视频可能报 403。macOS 可执行：brew install deno")
 

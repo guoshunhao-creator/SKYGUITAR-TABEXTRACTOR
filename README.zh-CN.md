@@ -448,7 +448,9 @@ python -m webapp.server --open
 在设置里换一个端口，或执行 `./start.sh --port 9000`。
 
 **提示未找到 ffmpeg**
-执行 `brew install ffmpeg`。
+程序会依次在 PATH、Homebrew 目录（`/opt/homebrew/bin`、`/usr/local/bin`）和 Anaconda / Miniconda 的各个环境里找 ffmpeg，找到的会写在启动日志里（`ffmpeg：…`）。Anaconda 的环境清单读自 `~/.conda/environments.txt`，装在外接盘上也能找到。如果还是找不到：
+- 执行 `brew install ffmpeg`；
+- 或者用环境变量指定位置：`GTE_FFMPEG=/路径/bin/ffmpeg ./start.sh`。
 
 **提示未找到 deno / node**
 执行 `brew install deno`，然后重启服务。

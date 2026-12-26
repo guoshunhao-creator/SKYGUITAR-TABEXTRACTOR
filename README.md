@@ -450,7 +450,9 @@ Move “Stroke weight” to the left (e.g. -10).
 Choose another port in Settings, or run `./start.sh --port 9000`.
 
 **ffmpeg not found**
-Run `brew install ffmpeg`.
+The app looks for ffmpeg in PATH, the Homebrew folders (`/opt/homebrew/bin`, `/usr/local/bin`) and every Anaconda / Miniconda environment (listed in `~/.conda/environments.txt`, so installs on external drives are found too). The one it uses is printed in the startup log (`ffmpeg：…`). If it is still not found:
+- run `brew install ffmpeg`, or
+- point to it with an environment variable: `GTE_FFMPEG=/path/to/bin/ffmpeg ./start.sh`.
 
 **deno / node not found**
 Run `brew install deno`, then restart the server.
